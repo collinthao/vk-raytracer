@@ -3,6 +3,7 @@
 #include "../core/renderer/vulkanApp/vulkanApp.h"
 #include "../core/vkRAII/buffer.h"
 #include <random>
+#include <unordered_map>
 
 class App : public IVulkanApp
 {
@@ -12,7 +13,9 @@ class App : public IVulkanApp
 
 	constexpr static int frames 		= 2;
 	constexpr static int SPHERE_COUNT 	= 488;
+	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
+	std::unordered_map<uint32_t, VkImageLayout>	swapChainIndices = {};	
 
 	std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
 
@@ -45,7 +48,7 @@ class App : public IVulkanApp
 
 	struct RandomVectorBuffer
 	{
-		std::array<glm::vec4, 480000> vectors;
+		std::vector<glm::vec4> vectors;
 	};
 
 	struct Sphere
@@ -67,6 +70,8 @@ class App : public IVulkanApp
 	{
 		alignas(16) glm::vec3 lookFrom;
 		alignas(16) glm::vec3 lookAt;
+		alignas(4) int width;
+		alignas(4) int height;
 	};
 	
 	struct 
@@ -138,7 +143,7 @@ class App : public IVulkanApp
 			Buffer::create(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].world, uniformBuffersMemory[i].world, VulkanConfig::device, VulkanConfig::physicalDevice);
 
 			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].world, 0, bufferSize, 0, &uniformBuffersMapped[i].world);
-			Buffer::create(ranVecBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].randomPos, uniformBuffersMemory[i].randomPos, VulkanConfig::device, VulkanConfig::physicalDevice);
+			Buffer::create(ranVecBufferSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].randomPos, uniformBuffersMemory[i].randomPos, VulkanConfig::device, VulkanConfig::physicalDevice);
 
 			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].randomPos, 0, ranVecBufferSize, 0, &uniformBuffersMapped[i].randomPos);
 
@@ -155,15 +160,10 @@ class App : public IVulkanApp
 		updateRandomPositions();
 		updateSpherePositions();
 		setupSampler();
-		loadTexture();
-		loadPerlinNoiseImage();
-		setupPerlinNoiseImageView();
-		setupComputeImageView();
 		setupRaytracing();
 		setupComputeCommandBuffer();
 		setupComputeDescriptorSets();
 		setupComputePipeline();
-		setupCubeResources();
 	};
 
 	void createVertexBuffer(std::vector<Vertex> vertices, VkBuffer& buffer, VkDeviceMemory& memory)
@@ -278,6 +278,8 @@ class App : public IVulkanApp
 		UniformData ud;
 		ud.lookFrom = camera.cameraPos;
 		ud.lookAt   = camera.cameraFront;
+		ud.width   = VulkanConfig::swapChainExtent.width;
+		ud.height   = VulkanConfig::swapChainExtent.height;
 
 		memcpy(uniformBuffersMapped[currentImage].uniform, &ud, sizeof(ud));
 	};
@@ -334,199 +336,6 @@ class App : public IVulkanApp
 		glfwTerminate();
 	};
 
-	void setupCubePipelineLayout()
-	{
-		VkPipelineLayoutCreateInfo pipelineLayoutInfo{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
-			.setLayoutCount = 1,
-			.pSetLayouts = &descriptorSetLayouts.cube,
-			.pushConstantRangeCount = 0,
-			.pPushConstantRanges = nullptr
-		};
-	
-		if (vkCreatePipelineLayout(VulkanConfig::device, &pipelineLayoutInfo, nullptr, &pipelineLayouts.cube) != VK_SUCCESS)
-		{
-			throw std::runtime_error("failed to create pipeline layout!");
-		};
-	};
-
-	void setupCubePipeline()
-	{
-		setupCubePipelineLayout();
-		
-		shaderStages.clear();
-		addShader(SHADER_DIRECTORY + "/raytracingCompute/vert.spv", VK_SHADER_STAGE_VERTEX_BIT);	
-		addShader(SHADER_DIRECTORY + "/raytracingCompute/frag.spv", VK_SHADER_STAGE_FRAGMENT_BIT);	
-	
-		VkVertexInputBindingDescription bindingDescription{
-			.binding = 0,
-			.stride = sizeof(Vertex),
-			.inputRate = VK_VERTEX_INPUT_RATE_VERTEX
-		};		
-		
-		std::array<VkVertexInputBindingDescription, 1> bindingDescriptions{bindingDescription};
-		
-		std::array<VkVertexInputAttributeDescription, 4> attributeDescriptions;
-
-		attributeDescriptions[0].binding = 0;
-		attributeDescriptions[0].location = 0;
-		attributeDescriptions[0].format = VK_FORMAT_R32G32B32A32_SFLOAT;
-		attributeDescriptions[0].offset = offsetof(Vertex, pos);
-		attributeDescriptions[1].binding = 0;
-		attributeDescriptions[1].location = 1;
-		attributeDescriptions[1].format = VK_FORMAT_R32G32B32_SFLOAT;
-		attributeDescriptions[1].offset = offsetof(Vertex, color);
-		attributeDescriptions[2].binding = 0;
-		attributeDescriptions[2].location = 2;
-		attributeDescriptions[2].format = VK_FORMAT_R32G32B32_SFLOAT;
-		attributeDescriptions[2].offset = offsetof(Vertex, normal);
-		attributeDescriptions[3].binding = 0;
-		attributeDescriptions[3].location = 3;
-		attributeDescriptions[3].format = VK_FORMAT_R32G32_SFLOAT;
-		attributeDescriptions[3].offset = offsetof(Vertex, texCoord);
-
-		VkPipelineVertexInputStateCreateInfo vertexInputInfo{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO,
-			.vertexBindingDescriptionCount = static_cast<uint32_t>(bindingDescriptions.size()),	
-			.pVertexBindingDescriptions = bindingDescriptions.data(),
-			.vertexAttributeDescriptionCount = static_cast<uint32_t>(attributeDescriptions.size()),
-			.pVertexAttributeDescriptions = attributeDescriptions.data()
-		};
-		
-		VkPipelineInputAssemblyStateCreateInfo inputAssembly{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_INPUT_ASSEMBLY_STATE_CREATE_INFO,
-			.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST,
-			.primitiveRestartEnable = VK_FALSE
-		};
-
-		VkViewport viewport{
-			.x = 0.f,
-			.y = 0.f,
-			.width = (float)VulkanConfig::swapChainExtent.width,
-			.height = (float)VulkanConfig::swapChainExtent.height,
-			.minDepth = 0.f,
-			.maxDepth = 1.f};
-
-		VkPipelineViewportStateCreateInfo viewportState{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-			.viewportCount = 1,
-			.scissorCount = 1};
-
-		// stencil info
-		VkStencilOpState stencilOpState {
-			.failOp = VK_STENCIL_OP_KEEP,
-			.passOp = VK_STENCIL_OP_REPLACE,
-			.depthFailOp = VK_STENCIL_OP_KEEP,
-			.compareOp = VK_COMPARE_OP_ALWAYS,
-			.compareMask = 0xFF,
-			.writeMask = 0xFF,
-			.reference = 1 
-		};
-
-		VkPipelineDepthStencilStateCreateInfo depthStencil {
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO,
-			.depthTestEnable = VK_TRUE,
-			.depthWriteEnable = VK_TRUE,
-			.depthCompareOp = VK_COMPARE_OP_LESS,
-			.depthBoundsTestEnable = VK_FALSE,
-			.stencilTestEnable = VK_FALSE,
-			//.front = stencilOpState,
-			//.back = stencilOpState,
-			.minDepthBounds = 0.f,
-			.maxDepthBounds = 1.f
-		};
-
-		std::vector<VkDynamicState> dynamicStates = {
-			VK_DYNAMIC_STATE_VIEWPORT,
-			VK_DYNAMIC_STATE_SCISSOR,
-		};
-
-		VkPipelineDynamicStateCreateInfo dynamicState {
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
-			.dynamicStateCount = static_cast<uint32_t>(dynamicStates.size()),
-			.pDynamicStates = dynamicStates.data()
-		};
-
-		VkPipelineRasterizationStateCreateInfo rasterizer{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_STATE_CREATE_INFO,
-			.depthClampEnable = VK_FALSE,
-			.rasterizerDiscardEnable = VK_FALSE,
-			.polygonMode = VK_POLYGON_MODE_FILL,
-			.cullMode = VK_CULL_MODE_BACK_BIT,
-			.frontFace = VK_FRONT_FACE_COUNTER_CLOCKWISE,
-			.depthBiasEnable = VK_FALSE,
-			.depthBiasConstantFactor = 0.f,
-			.depthBiasClamp = 0.f,
-			.depthBiasSlopeFactor = 0.f,
-			.lineWidth = 1.f
-		};
-
-		VkPipelineMultisampleStateCreateInfo multisampling{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO,
-			.rasterizationSamples = VK_SAMPLE_COUNT_1_BIT,
-			.minSampleShading = 0.2f,
-			.pSampleMask = nullptr,
-			.alphaToCoverageEnable = VK_FALSE,
-			.alphaToOneEnable = VK_FALSE
-		};
-
-		VkPipelineColorBlendAttachmentState colorBlendAttachment{
-			.blendEnable = VK_TRUE,
-			.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA,
-			.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA,
-			.colorBlendOp = VK_BLEND_OP_ADD,
-			.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE,
-			.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO,
-			.alphaBlendOp = VK_BLEND_OP_ADD,
-			.colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT
-		};
-
-		std::array<VkPipelineColorBlendAttachmentState, 1> colorBlendAttachments{colorBlendAttachment};
-
-		VkPipelineColorBlendStateCreateInfo colorBlending{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO,
-			.logicOpEnable = VK_FALSE,
-			.logicOp = VK_LOGIC_OP_COPY,
-			.attachmentCount = 1,
-			.pAttachments = colorBlendAttachments.data(),
-			.blendConstants = {0.f, 0.f, 0.f, 0.f}
-		};
-
-		VkPipelineRenderingCreateInfo pipelineRenderingCreateInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO,
-			.colorAttachmentCount = 1,
-			.pColorAttachmentFormats = &swapChainImageFormat,
-			.depthAttachmentFormat = VK_FORMAT_UNDEFINED
-		};
-
-		VkGraphicsPipelineCreateInfo pipelineInfo{
-			.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
-			.pNext = &pipelineRenderingCreateInfo,
-			.stageCount = static_cast<uint32_t>(shaderStages.size()),
-			.pStages = shaderStages.data(),
-			.pVertexInputState = &vertexInputInfo,
-			.pInputAssemblyState = &inputAssembly,
-			.pViewportState = &viewportState,
-			.pRasterizationState = &rasterizer,
-			.pMultisampleState = &multisampling,
-			.pDepthStencilState = &depthStencil,
-			.pColorBlendState = &colorBlending,
-			.pDynamicState = &dynamicState,
-			.layout = pipelineLayouts.cube,
-			.renderPass = nullptr,
-			.subpass = 0,
-			.basePipelineHandle = VK_NULL_HANDLE
-		};
-
-		if (vkCreateGraphicsPipelines(VulkanConfig::device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipelines.cube) != VK_SUCCESS)
-		{
-			throw std::runtime_error("failed to create primitive graphics pipeline!");
-		}
-		
-		setupDebugObjectName(VK_OBJECT_TYPE_PIPELINE, pipelines.cube, "pipelines.cube");
-	};
-
 	void setupComputePipelineLayout()
 	{
 		VkPipelineLayoutCreateInfo pipelineLayoutInfo
@@ -575,7 +384,7 @@ class App : public IVulkanApp
 	{
 		VkDescriptorPool descriptorPool;
 
-		std::array<VkDescriptorSetLayoutBinding, 5> layoutBindings{};
+		std::array<VkDescriptorSetLayoutBinding, 4> layoutBindings{};
 		
 		layoutBindings[0].binding 		= 0;
 		layoutBindings[0].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
@@ -591,7 +400,7 @@ class App : public IVulkanApp
 
 		layoutBindings[2].binding 		= 2;
 		layoutBindings[2].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
-		layoutBindings[2].descriptorType 	= VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		layoutBindings[2].descriptorType 	= VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		layoutBindings[2].descriptorCount 	= 1;
 		layoutBindings[2].pImmutableSamplers 	= nullptr;
 
@@ -600,12 +409,6 @@ class App : public IVulkanApp
 		layoutBindings[3].descriptorType 	= VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		layoutBindings[3].descriptorCount 	= 1;
 		layoutBindings[3].pImmutableSamplers 	= nullptr;
-
-		layoutBindings[4].binding 		= 4;
-		layoutBindings[4].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
-		layoutBindings[4].descriptorType 	= VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		layoutBindings[4].descriptorCount 	= 1;
-		layoutBindings[4].pImmutableSamplers 	= nullptr;
 
 		VkDescriptorSetLayoutCreateInfo layoutInfo
 		{
@@ -619,17 +422,15 @@ class App : public IVulkanApp
 			throw std::runtime_error("Failed to create descriptor set layout!");
 		};	
 		
-		std::array<VkDescriptorPoolSize, 5> poolSizes{};
+		std::array<VkDescriptorPoolSize, 4> poolSizes{};
 		poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 		poolSizes[0].descriptorCount = static_cast<uint32_t>(frames) * 2;
 		poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[1].descriptorCount = static_cast<uint32_t>(frames) * 2;
-		poolSizes[2].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		poolSizes[2].descriptorCount = static_cast<uint32_t>(frames) * 2;
 		poolSizes[3].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[3].descriptorCount = static_cast<uint32_t>(frames) * 2;
-		poolSizes[4].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-		poolSizes[4].descriptorCount = static_cast<uint32_t>(frames) * 2;
 
 		VkDescriptorPoolCreateInfo poolInfo
 		{
@@ -654,7 +455,7 @@ class App : public IVulkanApp
 			.descriptorSetCount = layouts.size(),
 			.pSetLayouts = layouts.data()
 		};
-		// TODO: DESCRIPTOR MAY HAVE TO BE MADE WITH EACH IMAGE INSTEAD OF FRAME
+
 		for (size_t i = 0; i < frames; i++)
 		{
 			if (vkAllocateDescriptorSets(VulkanConfig::device, &allocInfo, &computeDescriptorSets[i]) != VK_SUCCESS)
@@ -683,21 +484,14 @@ class App : public IVulkanApp
 				.range 	= sizeof(WorldInfo)
 			};
 
-			VkDescriptorImageInfo imageInfo
+			VkDescriptorImageInfo swapChainImageInfo 
 			{
-				.sampler = sampler,
-				.imageView = textures.perlinNoise.imageView,
-				.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			};
-
-			VkDescriptorImageInfo storageImageInfo
-			{
-				.sampler = sampler,
-				.imageView = swapChainImageViews[i],
+				.sampler = sampler, 
+				.imageView = swapChainImageViews[imageIndex], 
 				.imageLayout = VK_IMAGE_LAYOUT_GENERAL
 			};
-	
-			std::array<VkWriteDescriptorSet, 5> descriptorWrites{};
+
+			std::array<VkWriteDescriptorSet, 4> descriptorWrites{};
 			
 			descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			descriptorWrites[0].dstSet = computeDescriptorSets[i];
@@ -705,7 +499,7 @@ class App : public IVulkanApp
 			descriptorWrites[0].dstArrayElement = 0;
 			descriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 			descriptorWrites[0].descriptorCount = 1;
-			descriptorWrites[0].pImageInfo = &storageImageInfo;
+			descriptorWrites[0].pImageInfo = &swapChainImageInfo;
 
 			descriptorWrites[1].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			descriptorWrites[1].dstSet = computeDescriptorSets[i];
@@ -719,9 +513,9 @@ class App : public IVulkanApp
 			descriptorWrites[2].dstSet = computeDescriptorSets[i];
 			descriptorWrites[2].dstBinding = 2;
 			descriptorWrites[2].dstArrayElement = 0;
-			descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 			descriptorWrites[2].descriptorCount = 1;
-			descriptorWrites[2].pImageInfo = &imageInfo;
+			descriptorWrites[2].pBufferInfo = &randomVecInfo;
 
 			descriptorWrites[3].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			descriptorWrites[3].dstSet = computeDescriptorSets[i];
@@ -729,25 +523,11 @@ class App : public IVulkanApp
 			descriptorWrites[3].dstArrayElement = 0;
 			descriptorWrites[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			descriptorWrites[3].descriptorCount = 1;
-			descriptorWrites[3].pBufferInfo = &randomVecInfo;
-
-			descriptorWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			descriptorWrites[4].dstSet = computeDescriptorSets[i];
-			descriptorWrites[4].dstBinding = 4;
-			descriptorWrites[4].dstArrayElement = 0;
-			descriptorWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
-			descriptorWrites[4].descriptorCount = 1;
-			descriptorWrites[4].pBufferInfo = &uniformBufferInfo;
+			descriptorWrites[3].pBufferInfo = &uniformBufferInfo;
 
 			vkUpdateDescriptorSets(VulkanConfig::device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(),0, nullptr);	
 		};
 	}	
-
-	void setupCubeResources()
-	{
-		setupCubeDescriptorSets();	
-		setupCubePipeline();
-	};
 
 	void addShader(const std::string&& path, VkShaderStageFlagBits stage)
 	{
@@ -772,9 +552,6 @@ class App : public IVulkanApp
 		submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 
 		vkWaitForFences(VulkanConfig::device, 1, &computeInFlightFences[currentFrame], VK_TRUE, UINT64_MAX);
-		vkResetFences(VulkanConfig::device, 1, &computeInFlightFences[currentFrame]);
-
-		uint32_t imageIndex;
 
 		VkResult result = vkAcquireNextImageKHR(VulkanConfig::device, swapChain, UINT64_MAX, imageAvailableSemaphores[currentFrame], VK_NULL_HANDLE, &imageIndex);
 
@@ -788,15 +565,19 @@ class App : public IVulkanApp
 			throw std::runtime_error("failed to acquire swap chain image!");
 		}
 
+		vkResetFences(VulkanConfig::device, 1, &computeInFlightFences[currentFrame]);
+
 		updateUniformBuffer(currentFrame);
 
 		vkResetCommandBuffer(computeCommandBuffer[currentFrame], 0);
+		
+		setupComputeDescriptorSets();		
 
 		recordComputeCommandBuffer(computeCommandBuffer[currentFrame], imageIndex);
 
 		VkSemaphore waitSemaphores[] = { imageAvailableSemaphores[currentFrame] };
-		VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_ALL_COMMANDS_BIT };
 
+		VkPipelineStageFlags waitStages[] = { VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT };
 		submitInfo.commandBufferCount = 1;
 		submitInfo.pCommandBuffers = &computeCommandBuffer[currentFrame];
 		submitInfo.signalSemaphoreCount = 1;
@@ -960,77 +741,34 @@ class App : public IVulkanApp
 			throw std::runtime_error("failed to begin recording command buffer!");
 		}
 	
-		VkImageMemoryBarrier barrier = 
+		if (!swapChainIndices[imageIndex])
 		{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-			.srcAccessMask = 0,
-			.dstAccessMask = 0,
-			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.newLayout = VK_IMAGE_LAYOUT_GENERAL,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = swapChainImages[imageIndex]
+			transitionImageLayout(0, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_IMAGE_ASPECT_COLOR_BIT, swapChainImages[imageIndex], commandBuffer);
+			swapChainIndices[imageIndex] = VK_IMAGE_LAYOUT_GENERAL;
+		}
+		else if (swapChainIndices[imageIndex] == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+		{	
+			transitionImageLayout(0, 0, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_IMAGE_ASPECT_COLOR_BIT, swapChainImages[imageIndex], commandBuffer);
+			swapChainIndices[imageIndex] = VK_IMAGE_LAYOUT_GENERAL;
+		}
+		else if (swapChainIndices[imageIndex] == VK_IMAGE_LAYOUT_UNDEFINED)
+		{
+			transitionImageLayout(0, VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_IMAGE_ASPECT_COLOR_BIT, swapChainImages[imageIndex], commandBuffer);
+			swapChainIndices[imageIndex] = VK_IMAGE_LAYOUT_GENERAL;
 		};
-
-		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; 
-		barrier.subresourceRange.baseMipLevel = 0;
-		barrier.subresourceRange.levelCount = 1;
-		barrier.subresourceRange.baseArrayLayer = 0;
-		barrier.subresourceRange.layerCount = 1;
-
-		VkPipelineStageFlags	srcStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
-		VkPipelineStageFlags	dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;		
-
-		vkCmdPipelineBarrier
-		(
-			commandBuffer,
-			srcStage, dstStage,
-			0,
-			0, nullptr,
-			0, nullptr,
-			1, &barrier
-		);	
 
 		vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines.compute);
 
 		vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayouts.compute, 0, 1, &computeDescriptorSets[currentFrame], 0, 0);
 	
-		vkCmdDispatch(commandBuffer, 100, 100, 1);
-
 		int texWidth 	= VulkanConfig::swapChainExtent.width;
 		int texHeight	= VulkanConfig::swapChainExtent.height;
 
-		barrier = 
-		{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-			.srcAccessMask = 0,
-			.dstAccessMask = 0,
-			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = swapChainImages[imageIndex]
-		};
+		vkCmdDispatch(commandBuffer, texWidth/10, texHeight/10, 1);
 
-		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; 
-		barrier.subresourceRange.baseMipLevel = 0;
-		barrier.subresourceRange.levelCount = 1;
-		barrier.subresourceRange.baseArrayLayer = 0;
-		barrier.subresourceRange.layerCount = 1;
+		transitionImageLayout(VK_ACCESS_SHADER_WRITE_BIT, 0, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_IMAGE_ASPECT_COLOR_BIT, swapChainImages[imageIndex], commandBuffer);
 
-		srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-		dstStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;		
-
-		vkCmdPipelineBarrier
-		(
-			commandBuffer,
-			srcStage, dstStage,
-			0,
-			0, nullptr,
-			0, nullptr,
-			1, &barrier
-		);	
-
+		swapChainIndices[imageIndex] = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
 		if (vkEndCommandBuffer(commandBuffer) != VK_SUCCESS)
 		{
 			throw std::runtime_error("failed to record command buffer!");
@@ -1052,240 +790,6 @@ class App : public IVulkanApp
 
 		throw std::runtime_error("failed to find a suitable memory type!");
 	}
-
-	void loadPerlinNoiseImage()
-	{
-		const std::string path = ROOT_DIR + "/resource/textures/perlin_noise";
-		int texWidth, texHeight, texChannels;
-		stbi_uc* pixels = stbi_load(path.c_str(), &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);		
-		
-		if (!pixels)
-		{
-			throw std::runtime_error("failed to load texture image!");	
-		};
-		
-		VkDeviceSize imageSize = texWidth * texHeight * 4;
-		int mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;	
-	
-		VkBuffer stagingBuffer;
-		VkDeviceMemory stagingBufferMemory;
-		
-		Buffer::create(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer, stagingBufferMemory, VulkanConfig::device, VulkanConfig::physicalDevice);		
-		
-		void * data;
-		vkMapMemory(VulkanConfig::device, stagingBufferMemory, 0, imageSize, 0, &data);
-		
-		memcpy(data, pixels, static_cast<size_t>(imageSize));	
-		vkUnmapMemory(VulkanConfig::device, stagingBufferMemory);
-		
-		stbi_image_free(pixels);
-		
-		VkImageCreateInfo imageInfo{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-			.flags = 0,
-			.imageType = VK_IMAGE_TYPE_2D,
-			.format = VK_FORMAT_R8G8B8A8_SRGB,
-			.mipLevels = static_cast<uint32_t>(mipLevels),
-			.arrayLayers = 1,
-			.samples = VK_SAMPLE_COUNT_1_BIT,
-			.tiling = VK_IMAGE_TILING_OPTIMAL,
-			.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,	 
-			.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-
-		imageInfo.extent.width = static_cast<uint32_t>(texWidth);
-		imageInfo.extent.height = static_cast<uint32_t>(texHeight);
-		imageInfo.extent.depth = 1;
-
-		if(vkCreateImage(VulkanConfig::device, &imageInfo, nullptr, &textures.perlinNoise.image))
-		{
-			throw std::runtime_error("failed to create image!");
-		};	
-		
-		VkMemoryRequirements memRequirements;
-		vkGetImageMemoryRequirements(VulkanConfig::device, textures.perlinNoise.image, &memRequirements);
-		
-		VkMemoryAllocateInfo allocInfo{
-			.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-			.allocationSize = memRequirements.size,
-			.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-		};
-		
-		if (vkAllocateMemory(VulkanConfig::device, &allocInfo, nullptr, &textures.perlinNoise.imageMemory) != VK_SUCCESS)
-		{
-			throw std::runtime_error("failed to allocate image memory!");	
-		};
-		
-		vkBindImageMemory(VulkanConfig::device, textures.perlinNoise.image, textures.perlinNoise.imageMemory, 0);
-		
-		VkCommandBuffer commandBuffer = CommandBuffer::beginSingleTimeCommands(VulkanConfig::device);		
-		
-		VkImageMemoryBarrier barrier{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
-			.srcAccessMask = 0,
-			.dstAccessMask = 0,
-			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-			.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-			.image = textures.perlinNoise.image};
-
-		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; 
-		barrier.subresourceRange.baseMipLevel = 0;
-		barrier.subresourceRange.levelCount = 1;
-		barrier.subresourceRange.baseArrayLayer = 0;
-		barrier.subresourceRange.layerCount = 1;
-
-		VkPipelineStageFlags srcStage;
-		VkPipelineStageFlags dstStage;
-		
-		barrier.srcAccessMask = 0;
-		barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-
-		srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-		dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;		
-		vkCmdPipelineBarrier(
-			commandBuffer,
-			srcStage, dstStage,
-			0,
-			0, nullptr,
-			0, nullptr,
-			1, &barrier);	
-		
-		CommandBuffer::endSingleTimeCommands(commandBuffer, VulkanConfig::graphicsAndComputeQueue, VulkanConfig::device);		
-
-		commandBuffer = CommandBuffer::beginSingleTimeCommands(VulkanConfig::device);	
-		
-		VkBufferImageCopy region{
-			.bufferOffset = 0,
-			.bufferRowLength = 0,
-			.bufferImageHeight = 0,
-			.imageOffset = {0,0,0},
-			.imageExtent = {static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight), 1}
-		};	
-
-		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		region.imageSubresource.mipLevel = 0;
-		region.imageSubresource.baseArrayLayer = 0;
-		region.imageSubresource.layerCount = 1;
-
-		vkCmdCopyBufferToImage(
-			commandBuffer,
-			stagingBuffer,
-			textures.perlinNoise.image,
-			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-			1,
-			&region);	
-	
-		CommandBuffer::endSingleTimeCommands(commandBuffer, VulkanConfig::graphicsAndComputeQueue, VulkanConfig::device);
-
-		commandBuffer = CommandBuffer::beginSingleTimeCommands(VulkanConfig::device);	
-		barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-		barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-
-		barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-		barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-		
-		srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;	
-		dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;	
-		vkCmdPipelineBarrier(
-		commandBuffer,
-		srcStage, dstStage,
-		0,
-		0, nullptr,
-		0, nullptr,
-		1, &barrier);	
-		
-		CommandBuffer::endSingleTimeCommands(commandBuffer, VulkanConfig::graphicsAndComputeQueue, VulkanConfig::device);		
-
-		vkDestroyBuffer(VulkanConfig::device, stagingBuffer, nullptr);
-		vkFreeMemory(VulkanConfig::device, stagingBufferMemory, nullptr);
-	}	
-
-	// Raytracing
-	void loadTexture()
-	{
-		int texWidth 	= 800;
-		int texHeight	= 600;		
-		
-		VkImageCreateInfo imageInfo{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
-			.flags = 0,
-			.imageType = VK_IMAGE_TYPE_2D,
-			.format = VK_FORMAT_R8G8B8A8_UNORM,
-			.mipLevels = 1,
-			.arrayLayers = 1,
-			.samples = VK_SAMPLE_COUNT_1_BIT,
-			.tiling = VK_IMAGE_TILING_OPTIMAL,
-			.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT,		 
-			.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
-			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
-
-		imageInfo.extent.width = static_cast<uint32_t>(texWidth);
-		imageInfo.extent.height = static_cast<uint32_t>(texHeight);
-		imageInfo.extent.depth = 1;
-
-		if(vkCreateImage(VulkanConfig::device, &imageInfo, nullptr, &textures.compute.image))
-		{
-			throw std::runtime_error("failed to create image!");
-		};	
-		
-		VkMemoryRequirements memRequirements;
-		vkGetImageMemoryRequirements(VulkanConfig::device, textures.compute.image, &memRequirements);
-		
-		VkMemoryAllocateInfo allocInfo{
-			.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-			.allocationSize = memRequirements.size,
-			.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
-		};
-		
-		if (vkAllocateMemory(VulkanConfig::device, &allocInfo, nullptr, &textures.compute.imageMemory) != VK_SUCCESS)
-		{
-			throw std::runtime_error("failed to allocate image memory!");	
-		};
-		
-		vkBindImageMemory(VulkanConfig::device, textures.compute.image, textures.compute.imageMemory, 0);
-	}	
-
-	void setupPerlinNoiseImageView()
-	{
-		VkImageViewCreateInfo viewInfo{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-			.image = textures.perlinNoise.image,
-			.viewType = VK_IMAGE_VIEW_TYPE_2D,
-			.format = VK_FORMAT_R8G8B8A8_SRGB};		
-
-			viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			viewInfo.subresourceRange.baseMipLevel = 0;
-			viewInfo.subresourceRange.levelCount = 1;
-			viewInfo.subresourceRange.baseArrayLayer = 0;
-			viewInfo.subresourceRange.layerCount = 1;
-
-		if (vkCreateImageView(VulkanConfig::device, &viewInfo, nullptr, &textures.perlinNoise.imageView))
-		{
-			throw std::runtime_error("failed to create image view!");	
-		};
-	};
-
-	void setupComputeImageView()
-	{
-		VkImageViewCreateInfo viewInfo{
-			.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-			.image = textures.compute.image,
-			.viewType = VK_IMAGE_VIEW_TYPE_2D,
-			.format = VK_FORMAT_R8G8B8A8_UNORM};		
-
-			viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-			viewInfo.subresourceRange.baseMipLevel = 0;
-			viewInfo.subresourceRange.levelCount = 1;
-			viewInfo.subresourceRange.baseArrayLayer = 0;
-			viewInfo.subresourceRange.layerCount = 1;
-
-		if (vkCreateImageView(VulkanConfig::device, &viewInfo, nullptr, &textures.compute.imageView))
-		{
-			throw std::runtime_error("failed to create image view!");	
-		};
-	};
 
 	void setupSampler()
 	{
@@ -1317,113 +821,29 @@ class App : public IVulkanApp
 		};
 	};
 
-	void setupCubeDescriptorSets()
-	{
-		VkDescriptorPool descriptorPool;
-
-		std::array<VkDescriptorSetLayoutBinding, 1> layoutBindings{};
-
-		layoutBindings[0].binding 		= 0;
-		layoutBindings[0].descriptorType 	= VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		layoutBindings[0].descriptorCount 	= 1;
-		layoutBindings[0].stageFlags 		= VK_SHADER_STAGE_FRAGMENT_BIT;
-		layoutBindings[0].pImmutableSamplers 	= nullptr;
-	
-		VkDescriptorSetLayoutCreateInfo layoutInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
-			.bindingCount = static_cast<uint32_t>(layoutBindings.size()),
-			.pBindings = layoutBindings.data()
-		};
-	
-		if (vkCreateDescriptorSetLayout(VulkanConfig::device, &layoutInfo, nullptr, &descriptorSetLayouts.cube))
-		{
-			throw std::runtime_error("Failed to create descriptor set layout!");
-		};	
-		
-		std::array<VkDescriptorPoolSize, 1> poolSizes{};
-		poolSizes[0].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-		poolSizes[0].descriptorCount = static_cast<uint32_t>(frames) * 2;
-
-		VkDescriptorPoolCreateInfo poolInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-			.maxSets = static_cast<uint32_t>(frames) * 2,
-			.poolSizeCount = static_cast<uint32_t>(poolSizes.size()),
-			.pPoolSizes = poolSizes.data()
-		};	
-		
-		if (vkCreateDescriptorPool(VulkanConfig::device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS)
-		{
-			throw std::runtime_error("failed to create descriptor pool!");		
-		}
-		
-		std::array<VkDescriptorSetLayout, 1> layouts{};
-		layouts.fill(descriptorSetLayouts.cube);	
-		
-		VkDescriptorSetAllocateInfo allocInfo
-		{
-			.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-			.descriptorPool = descriptorPool,
-			.descriptorSetCount = layouts.size(),
-			.pSetLayouts = layouts.data()
-		};
-		
-		for (size_t i = 0; i < frames; i++)
-		{
-			if (vkAllocateDescriptorSets(VulkanConfig::device, &allocInfo, &descriptorSets[i].cube) != VK_SUCCESS)
-			{
-				throw std::runtime_error("failed to allocate descriptor sets!");
-			};
-		
-			VkDescriptorImageInfo imageInfo
-			{
-				.sampler = sampler,
-				.imageView = textures.compute.imageView,
-				.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-			};
-			
-			std::array<VkWriteDescriptorSet, 1> descriptorWrites{};
-		
-			descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-			descriptorWrites[0].dstSet = descriptorSets[i].cube;
-			descriptorWrites[0].dstBinding = 0;
-			descriptorWrites[0].dstArrayElement = 0;
-			descriptorWrites[0].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-			descriptorWrites[0].descriptorCount = 1;
-			descriptorWrites[0].pImageInfo = &imageInfo;
-
-			vkUpdateDescriptorSets(VulkanConfig::device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(),0, nullptr);	
-		};
-	}	
-
 	void updateRandomPositions()
 	{
-		if (!loaded)
+		RandomVectorBuffer rvb;
+		rvb.vectors.resize(VulkanConfig::swapChainExtent.width * VulkanConfig::swapChainExtent.height);
+		
+		std::random_device dev;
+		std::mt19937 rng(dev());
+		std::uniform_real_distribution<> dist6(-1.f, 1.f);
+		
+		for (int i = 0; i < VulkanConfig::swapChainExtent.width * VulkanConfig::swapChainExtent.height; i++)
 		{
-			RandomVectorBuffer rvb;
-			
-			std::random_device dev;
-			std::mt19937 rng(dev());
-			std::uniform_real_distribution<> dist6(-1.f, 1.f);
-			
-			for (int i = 0; i < 480000; i++)
+			double lsqr = 0.9;
+			glm::vec4   rv;
+			while (1e-160 < lsqr && lsqr <= 1.)
 			{
-				double lsqr = 0.9;
-				glm::vec4   rv;
-				while (1e-160 < lsqr && lsqr <= 1.)
-				{
-					rv = glm::vec4(dist6(rng), dist6(rng), dist6(rng), 0.);
-					lsqr = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z;
-				};
-				rvb.vectors[i] = glm::normalize(rv);
+				rv = glm::vec4(dist6(rng), dist6(rng), dist6(rng), 0.);
+				lsqr = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z;
 			};
-			
-			memcpy(uniformBuffersMapped[0].randomPos, &rvb, sizeof(rvb));
-			memcpy(uniformBuffersMapped[1].randomPos, &rvb, sizeof(rvb));
-
-			loaded = true;
+			rvb.vectors[i] = glm::normalize(rv);
 		};
+		
+		memcpy(uniformBuffersMapped[0].randomPos, &rvb, sizeof(rvb));
+		memcpy(uniformBuffersMapped[1].randomPos, &rvb, sizeof(rvb));
 	};
 
 	void recreateSwapChain(GLFWwindow * window)
@@ -1445,10 +865,8 @@ class App : public IVulkanApp
 		createImageViews();
 		createFramebuffers();
 		setupRaytracing();
-		loadTexture();
-		setupComputeImageView();
+		updateRandomPositions();
 		setupComputeDescriptorSets();
-		setupCubeDescriptorSets();
 	}
 
 	void createSwapChain(GLFWwindow * window)
@@ -1533,7 +951,7 @@ class App : public IVulkanApp
 
 		for (size_t i = 0; i < swapChainImageViews.size(); i++)
 		{
-			std::array<VkImageView, 1> attachments = { 
+			std::array<VkImageView, 1> attachments = {
 				swapChainImageViews[i], 
 			};
 			
@@ -1587,4 +1005,33 @@ class App : public IVulkanApp
 			throw std::runtime_error("failed to create render pass!");
 		}
 	}
+
+	void transitionImageLayout(VkAccessFlags srcMask, VkAccessFlags dstMask, VkImageLayout oldLayout, VkImageLayout newLayout, VkPipelineStageFlags srcStage, VkPipelineStageFlags dstStage, VkImageAspectFlags aspectMask, VkImage& image, VkCommandBuffer& commandBuffer)
+	{
+		VkImageMemoryBarrier barrier
+		{
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.srcAccessMask = srcMask,
+			.dstAccessMask = dstMask,
+			.oldLayout = oldLayout,
+			.newLayout = newLayout,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = image
+		};
+
+		barrier.subresourceRange.aspectMask = aspectMask; 
+		barrier.subresourceRange.baseMipLevel = 0;
+		barrier.subresourceRange.levelCount = 1;
+		barrier.subresourceRange.baseArrayLayer = 0;
+		barrier.subresourceRange.layerCount = 1;
+
+		vkCmdPipelineBarrier(
+			commandBuffer,
+			srcStage, dstStage,
+			0,
+			0, nullptr,
+			0, nullptr,
+			1, &barrier);	
+	};
 };
