@@ -3,6 +3,8 @@
 #define INFINITY 1.0/0.
 #define PI 3.14592653
 #define SPHERE_COUNT 488 
+#define CUBE_COUNT 1 
+#define RANDOM_RAY_COUNT 10000 
 
 struct Material
 {
@@ -16,6 +18,15 @@ struct Ray
 {
 	vec3 origin;
 	vec3 direction;
+};
+
+struct Cube
+{
+	vec4 bounds[2];
+	vec4 color;
+	double fuzz;
+	double refraction_index;
+	int type;
 };
 
 struct Sphere
@@ -46,11 +57,12 @@ layout(binding = 0, rgba8) uniform writeonly image2D outputImage;
 layout(binding = 1) uniform WorldInfo
 {
 	Sphere spheres[SPHERE_COUNT];
+	Cube   cubes[CUBE_COUNT];
 } world;
 
-layout(std430, binding = 2) buffer readonly RandomVec 
+layout(binding = 2) uniform RandomVec 
 {
-	vec4 randomPos[];
+	vec4 randomPos[RANDOM_RAY_COUNT];
 } rvb;
 
 layout(binding = 3) uniform UniformData
@@ -61,6 +73,16 @@ layout(binding = 3) uniform UniformData
 } ud;
 
 layout (local_size_x = 10, local_size_y = 10, local_size_z = 1) in;
+
+vec3 surface_normals[6] = 
+{
+	vec3(1, 0, 0),
+	vec3(-1, 0, 0),
+	vec3(0, 1, 0),
+	vec3(0, -1, 0),
+	vec3(0,0,1),
+	vec3(0,0,-1)
+};
 
 int ux = int(gl_GlobalInvocationID.x);
 int uy = int(gl_GlobalInvocationID.y);
@@ -81,12 +103,12 @@ float 	image_width 	= ud.width;
 
 float   vfov 			= 20.;
 vec3	lookfrom		= vec3(13,2,3);
-//vec3	lookfrom		= ud.lookFrom;
-vec3	lookat 			= vec3(0);
-//vec3	lookat 			= ud.lookAt;
+//vec3	lookfrom		= vec3(0, 0, 0);
+vec3	lookat 			= vec3(0, 0, -1);
 vec3 	vup			= vec3(0., 1., 0.);
 
 double defocus_angle 		= .62;
+//double defocus_angle 		= .0;
 double focus_dist 		= 10.0;
 
 vec3 	camera_center 		= lookfrom;
@@ -122,11 +144,15 @@ vec3 defocus_disk_v = v * float(defocus_radius);
 Interval empty = Interval(INFINITY, -INFINITY);
 Interval universe = Interval(-INFINITY, INFINITY);
 
+Cube cubes[2];
+
 vec3 at(Ray r, double t);
 
 void set_face_normal(Ray r, inout HitRecord record, vec3 outward_normal);
 
 bool hit_sphere(Sphere sphere, Ray r, inout HitRecord record, Interval ray_t);
+
+bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t);
 
 bool hit(Ray r, inout HitRecord rec, Interval ray_t);
 
@@ -189,6 +215,7 @@ void main()
 	};
 
 	imageStore(outputImage, ivec2(gl_GlobalInvocationID.xy), vec4((pixel_samples_scale * final_output), 1.));
+	//imageStore(outputImage, ivec2(gl_GlobalInvocationID.xy), vec4(random_in_unit_disk(), 1.));
 }
 
 double reflectance(double cosine, double ri)
@@ -224,13 +251,13 @@ vec3 defocus_disk_sample()
 
 vec3 random_in_unit_disk()
 {
-	return rvb.randomPos[++bounceIndex].xyz;
+	return rvb.randomPos[++bounceIndex % RANDOM_RAY_COUNT].xyz;
 }
 
 bool scatter_metal(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
 {
 	vec3 reflected = reflect(r.direction, rec.normal);
-	reflected = normalize(reflected) + (float(rec.mat.fuzz) * rvb.randomPos[++bounceIndex].xyz);
+	reflected = normalize(reflected) + (float(rec.mat.fuzz) * rvb.randomPos[++bounceIndex % RANDOM_RAY_COUNT].xyz);
 	scattered = Ray(rec.p, reflected);
 	attenuation = rec.mat.color;
 	
@@ -239,7 +266,7 @@ bool scatter_metal(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout 
 
 bool scatter_lambertian(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
 {
-	vec3 scatter_direction = rec.normal + rvb.randomPos[++bounceIndex].xyz;
+	vec3 scatter_direction = rec.normal + rvb.randomPos[++bounceIndex % RANDOM_RAY_COUNT].xyz;
 	
 	if (vec_near_zero(scatter_direction)) 
 	{
@@ -264,7 +291,7 @@ bool scatter_dielectric(in Ray r, inout HitRecord rec, inout vec3 attenuation, i
 	bool cannot_refract = ri * sin_theta > 1.;
 	vec3 direction;
 
-	if (cannot_refract || reflectance(cos_theta, ri) > rvb.randomPos[++bounceIndex].z)
+	if (cannot_refract || reflectance(cos_theta, ri) > rvb.randomPos[++bounceIndex % RANDOM_RAY_COUNT].z)
 	{
 		direction = reflect(unit_direction, rec.normal);
 	}
@@ -365,8 +392,96 @@ bool hit(Ray r, inout HitRecord rec, Interval ray_t)
 			rec = temp_rec;
 		};
 	};
-		
+
+
+	for (int i = 0; i < CUBE_COUNT; i++)
+	{
+		if (hit_cube(world.cubes[i], r, temp_rec, Interval(ray_t.min, closest_so_far)))
+		{
+			hit_anything = true;
+			closest_so_far = temp_rec.t;
+			rec = temp_rec;
+		};
+	};
+	
 	return hit_anything;
+}
+
+bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t)
+{
+	bool sign[3];	
+
+	vec3 invdir = 1./r.direction;
+
+	sign[0] = (invdir.x < 0);
+	sign[1] = (invdir.y < 0);
+	sign[2] = (invdir.z < 0);
+
+	float tmin, tmax, tymin, tymax, tzmin, tzmax;
+
+	tmin = (cube.bounds[int(sign[0])].x - r.origin.x) * invdir.x;
+	tmax = (cube.bounds[1-int(sign[0])].x - r.origin.x) * invdir.x;
+
+	tymin = (cube.bounds[int(sign[1])].y - r.origin.y)     * invdir.y;
+	tymax = (cube.bounds[1 - int(sign[1])].y - r.origin.y) * invdir.y;
+
+	if ((tmin > tymax) || (tymin > tmax)) return false;
+
+	if (tymin > tmin) tmin = tymin;
+	if (tymax < tmax) tmax = tymax;
+
+	tzmin = (cube.bounds[int(sign[2])].z - r.origin.z)*invdir.z;
+	tzmax = (cube.bounds[1-int(sign[2])].z - r.origin.z)*invdir.z;
+
+	if ((tmin > tzmax) || (tzmin > tmax)) return false;
+
+	if (tzmin > tmin) tmin = tzmin;
+	if (tzmax < tmax) tmax = tzmax;
+
+	float t = tmin;
+
+	if (!interval_surrounds(t, ray_t))
+	{
+		t = tmax;
+		if (!interval_surrounds(t, ray_t))
+		{
+			return false;
+		};
+	};
+
+	record.t = t;
+	record.p = at(r, t);
+	record.mat = Material(cube.color.rgb, cube.fuzz, cube.refraction_index, cube.type);
+
+	float distances[6] =
+	{
+		abs(record.p.x - cube.bounds[0].x),
+		abs(record.p.x - cube.bounds[1].x),
+		abs(record.p.y - cube.bounds[0].y),
+		abs(record.p.y - cube.bounds[1].y),
+		abs(record.p.z - cube.bounds[0].z),
+		abs(record.p.z - cube.bounds[1].z)
+	};
+
+	int closestFace = 0;
+	float closestDistance = distances[0];
+
+	vec3 outward_normal;	
+
+	for (int i = 1; i < 6; i++)
+	{
+		if (distances[i] < closestDistance)
+		{
+			closestFace = i;
+			closestDistance = distances[i];
+		};
+	};
+
+	outward_normal =  surface_normals[closestFace];
+
+	set_face_normal(r, record, outward_normal);
+
+	return true;
 }
 
 bool hit_sphere(Sphere sphere, Ray r, inout HitRecord record, Interval ray_t)
@@ -611,7 +726,7 @@ vec3 ray_color_d0(Ray r)
 		if(scatter(r, rec, attenuation, scattered))
 		{
 			return attenuation * ray_color_d1(scattered);
-//			return attenuation;
+//			return rec.normal;
 		};
 
 		return vec3(0.);

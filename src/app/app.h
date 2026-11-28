@@ -2,6 +2,8 @@
 
 #include "../core/renderer/vulkanApp/vulkanApp.h"
 #include "../core/vkRAII/buffer.h"
+#include "../debugUtils/debugUtils.h"
+#include "../primitive/primitive.h"
 #include <random>
 #include <unordered_map>
 
@@ -13,6 +15,8 @@ class App : public IVulkanApp
 
 	constexpr static int frames 		= 2;
 	constexpr static int SPHERE_COUNT 	= 488;
+	constexpr static int CUBE_COUNT 	= 1;
+	constexpr static int RANDOM_RAY_COUNT 	= 10000;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
 	std::unordered_map<uint32_t, VkImageLayout>	swapChainIndices = {};	
@@ -48,22 +52,13 @@ class App : public IVulkanApp
 
 	struct RandomVectorBuffer
 	{
-		std::vector<glm::vec4> vectors;
-	};
-
-	struct Sphere
-	{
-		alignas(16) glm::vec4 	center;
-		alignas(16) glm::vec4 	color;	
-		alignas(8) double    	radius;
-		alignas(8) double    	fuzz;
-		alignas(8) double    	refraction_index;
-		alignas(4) int 	type;
+		std::array<glm::vec4, RANDOM_RAY_COUNT> vectors;
 	};
 
 	struct WorldInfo
 	{
 		alignas(256) Sphere spheres[SPHERE_COUNT];
+		alignas(256) Cube   cubes[CUBE_COUNT];
 	};
 
 	struct UniformData
@@ -143,7 +138,7 @@ class App : public IVulkanApp
 			Buffer::create(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].world, uniformBuffersMemory[i].world, VulkanConfig::device, VulkanConfig::physicalDevice);
 
 			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].world, 0, bufferSize, 0, &uniformBuffersMapped[i].world);
-			Buffer::create(ranVecBufferSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].randomPos, uniformBuffersMemory[i].randomPos, VulkanConfig::device, VulkanConfig::physicalDevice);
+			Buffer::create(ranVecBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].randomPos, uniformBuffersMemory[i].randomPos, VulkanConfig::device, VulkanConfig::physicalDevice);
 
 			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].randomPos, 0, ranVecBufferSize, 0, &uniformBuffersMapped[i].randomPos);
 
@@ -268,6 +263,14 @@ class App : public IVulkanApp
 		world.spheres[sphere_index].color  = glm::vec4(0.7, 0.6, 0.5, 1.);
 		world.spheres[sphere_index].radius = 1.f;
 		world.spheres[sphere_index].type   = 1;
+
+		//Cubes
+		world.cubes[0].color 		= glm::vec4(1., 0.,0.,0.);
+		world.cubes[0].bounds[0] 	= glm::vec4(5.5, 0.0, .0, 0.);
+		world.cubes[0].bounds[1] 	= glm::vec4(6, 0.5, 0.5, 0.);
+		world.cubes[0].fuzz 		= 0.25;
+		world.cubes[0].refraction_index = 1.5;
+		world.cubes[0].type 		= 2;
 
 		memcpy(uniformBuffersMapped[0].world, &world, sizeof(world));
 		memcpy(uniformBuffersMapped[1].world, &world, sizeof(world));
@@ -400,7 +403,7 @@ class App : public IVulkanApp
 
 		layoutBindings[2].binding 		= 2;
 		layoutBindings[2].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
-		layoutBindings[2].descriptorType 	= VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		layoutBindings[2].descriptorType 	= VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		layoutBindings[2].descriptorCount 	= 1;
 		layoutBindings[2].pImmutableSamplers 	= nullptr;
 
@@ -427,7 +430,7 @@ class App : public IVulkanApp
 		poolSizes[0].descriptorCount = static_cast<uint32_t>(frames) * 2;
 		poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[1].descriptorCount = static_cast<uint32_t>(frames) * 2;
-		poolSizes[2].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+		poolSizes[2].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[2].descriptorCount = static_cast<uint32_t>(frames) * 2;
 		poolSizes[3].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[3].descriptorCount = static_cast<uint32_t>(frames) * 2;
@@ -513,7 +516,7 @@ class App : public IVulkanApp
 			descriptorWrites[2].dstSet = computeDescriptorSets[i];
 			descriptorWrites[2].dstBinding = 2;
 			descriptorWrites[2].dstArrayElement = 0;
-			descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+			descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			descriptorWrites[2].descriptorCount = 1;
 			descriptorWrites[2].pBufferInfo = &randomVecInfo;
 
@@ -823,14 +826,14 @@ class App : public IVulkanApp
 
 	void updateRandomPositions()
 	{
+		
 		RandomVectorBuffer rvb;
-		rvb.vectors.resize(VulkanConfig::swapChainExtent.width * VulkanConfig::swapChainExtent.height);
 		
 		std::random_device dev;
 		std::mt19937 rng(dev());
 		std::uniform_real_distribution<> dist6(-1.f, 1.f);
 		
-		for (int i = 0; i < VulkanConfig::swapChainExtent.width * VulkanConfig::swapChainExtent.height; i++)
+		for (int i = 0; i < RANDOM_RAY_COUNT; i++)
 		{
 			double lsqr = 0.9;
 			glm::vec4   rv;
@@ -840,10 +843,12 @@ class App : public IVulkanApp
 				lsqr = rv.x * rv.x + rv.y * rv.y + rv.z * rv.z;
 			};
 			rvb.vectors[i] = glm::normalize(rv);
+//			std::cout << rvb.vectors[i] << '\n';
 		};
 		
 		memcpy(uniformBuffersMapped[0].randomPos, &rvb, sizeof(rvb));
 		memcpy(uniformBuffersMapped[1].randomPos, &rvb, sizeof(rvb));
+		
 	};
 
 	void recreateSwapChain(GLFWwindow * window)
@@ -865,7 +870,6 @@ class App : public IVulkanApp
 		createImageViews();
 		createFramebuffers();
 		setupRaytracing();
-		updateRandomPositions();
 		setupComputeDescriptorSets();
 	}
 
