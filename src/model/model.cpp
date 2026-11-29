@@ -1,5 +1,6 @@
 #include "model.h"
 #include "../core/commandBuffer/commandBuffer.h"
+#include "../debugUtils/debugUtils.h"
 
 unsigned int TextureFromFile(const char * path, const std::string & directory, bool gamma)
 {
@@ -34,7 +35,7 @@ Model::Model(std::string path, const VkDevice& device, const VkPhysicalDevice& p
 
 	processNode(scene->mRootNode, scene);
 	
-	setupModelData();	
+//	setupModelData(); // This is for setting up vertices for vertex shader input; not needed for raytracing	
 }
 
 void Model::setupSampler()
@@ -546,6 +547,7 @@ void Model::setupModelData()
 void Model::processNode(aiNode *node, const aiScene *scene)
 {
 	nodeIndex++;
+	std::cout << "Index: " << nodeIndex << '\n';
 	for (unsigned int i = 0; i < node->mNumMeshes; i++)
 	{
 		aiMesh *mesh = scene->mMeshes[node->mMeshes[i]];
@@ -573,35 +575,28 @@ Mesh Model::processMesh(aiMesh*mesh, const aiScene * scene)
 		vector.z = mesh->mVertices[i].z;
 		vertex.pos = vector;
 		
-		vector.x = mesh->mNormals[i].x;
-		vector.y = mesh->mNormals[i].y;
-		vector.z = mesh->mNormals[i].z;
-		vertex.normal = vector;
-
-		if(mesh->mTextureCoords[0])
-		{
-			glm::vec2 vec;
-			vec.x = mesh->mTextureCoords[0][i].x;
-			vec.y = mesh->mTextureCoords[0][i].y;
-			vertex.texCoord = vec;
-		}
-		else
-			vertex.texCoord = glm::vec2(0.f, 0.f);
-
-		vertex.color = glm::vec3(1.);
-
 		vertices.push_back(vertex);
 	}
-
 	for (unsigned int i = 0; i < mesh->mNumFaces; i++)
 	{
 		aiFace face = mesh->mFaces[i];
+
+		Triangle triangle = Triangle();
+
 		for (unsigned int j = 0; j < face.mNumIndices; j++)
 		{
-			indices.push_back(face.mIndices[j]);
+			const glm::vec3& pos = vertices[face.mIndices[j]].pos;
+			triangle.p[j] 	= glm::vec4(pos.x, pos.y, pos.z ,0.);
+			triangle.color 	= glm::vec4(1., 0.,0.,0.);
+			triangle.fuzz 	= 0.25;
+			triangle.refraction_index = 1.5;
+			triangle.type 	= 2;
+
+			triangles.push_back(triangle);
 		}
 	}
 
+	std::cout << "Number of triangles: " << triangles.size() << '\n';
 	if (mesh->mMaterialIndex >= 0)
 	{
 		aiMaterial * material = scene->mMaterials[mesh->mMaterialIndex];

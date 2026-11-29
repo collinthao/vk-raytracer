@@ -1,21 +1,29 @@
 #pragma once
 
-struct Cube
+struct alignas(16) Cube
 {
-	alignas(32) glm::vec4 	bounds[2];	
-	alignas(16) glm::vec4 	color;	
-	alignas(8) double    	fuzz;
-	alignas(8) double    	refraction_index;
-	alignas(4) int 	type;
+	 glm::vec4 	bounds[2];	
+	 glm::vec4 	color;	
+	double    	fuzz;
+	double    	refraction_index;
+	int 	type;
 };
 
-struct Sphere
+struct alignas(16) Sphere
 {
-	alignas(16) glm::vec4 	center;
-	alignas(16) glm::vec4 	color;	
-	alignas(8) double    	radius;
-	alignas(8) double    	fuzz;
-	alignas(8) double    	refraction_index;
-	alignas(4) int 	type;
+	 glm::vec4 	center;
+	 glm::vec4 	color;	
+	double    	radius;
+	double    	fuzz;
+	double    	refraction_index;
+	int 	type;
 };
 
+struct alignas(16) Triangle
+{
+	glm::vec4 p[3];
+	glm::vec4 	color;	
+	double    	fuzz;
+	double    	refraction_index;
+	int 	type;
+};
