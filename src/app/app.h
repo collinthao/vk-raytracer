@@ -5,9 +5,11 @@
 #include "../core/vkRAII/texture.h"
 #include "../debugUtils/debugUtils.h"
 #include "../primitive/primitive.h"
+#include "../bvh/bvh.h"
 #include <random>
 #include <thread>
 #include <unordered_map>
+#define INFINITY 1./0.
 
 class App : public IVulkanApp
 {
@@ -19,11 +21,13 @@ class App : public IVulkanApp
 	constexpr static int SPHERE_COUNT 	= 488;
 	constexpr static int CUBE_COUNT 	= 1;
 	constexpr static int TRIANGLE_COUNT 	= 2904;
-	constexpr static int SAMPLE_COUNT 	= 10;
+	constexpr static int SAMPLE_COUNT 	= 1;
+	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
 
 	Model * model;
+	AABB aabb;
 
 	std::vector<VkPipelineShaderStageCreateInfo> shaderStages;
 
@@ -49,21 +53,13 @@ class App : public IVulkanApp
 		std::array<vk::Buffer, frames> shaderStorageBuffer;
 	} buffers;
 
-	struct WorldInfo
+	struct alignas(16) UniformData
 	{
-		Triangle   	triangles[TRIANGLE_COUNT];
-		Cube   		cubes	[CUBE_COUNT];
-		Sphere 		spheres	[SPHERE_COUNT];
-	};
-	WorldInfo world;
-
-	struct UniformData
-	{
-		alignas(16) glm::vec3 lookFrom;
-		alignas(16) glm::vec3 lookAt;
-		alignas(4) int width;
-		alignas(4) int height;
-		alignas(4) int index;
+		glm::vec4 lookFrom;
+		glm::vec4 lookAt;
+		int width;
+		int height;
+		int index;
 	};
 	
 	struct 
@@ -119,14 +115,11 @@ class App : public IVulkanApp
 	
 	void setupUniformBuffers()
 	{
-		VkDeviceSize bufferSize = sizeof(WorldInfo);
+		VkDeviceSize bufferSize = storageBufferSize;
 		VkDeviceSize uniformBufferSize = sizeof(UniformData);
 		
 		for (size_t i = 0; i < frames; i++)
 		{
-			Buffer::create(bufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].world, uniformBuffersMemory[i].world, VulkanConfig::device, VulkanConfig::physicalDevice);
-
-			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].world, 0, bufferSize, 0, &uniformBuffersMapped[i].world);
 			Buffer::create(uniformBufferSize, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].uniform, uniformBuffersMemory[i].uniform, VulkanConfig::device, VulkanConfig::physicalDevice);
 
 			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].uniform, 0, uniformBufferSize, 0, &uniformBuffersMapped[i].uniform);
@@ -175,35 +168,37 @@ class App : public IVulkanApp
 
 	void updateTrianglePositions()
 	{
-		glm::vec4 offset = glm::vec4(5., 0., 5., 0.);
+		glm::vec4 offset = glm::vec4(0., 1., 0., 0.);
+		std::vector<Triangle> triangles;
+		triangles.resize(TRIANGLE_COUNT);
 
 		for (size_t i = 0; i < TRIANGLE_COUNT; i++)
 		{
-			world.triangles[i] = model->triangles[i];
-			world.triangles[i].type = 0;
-			world.triangles[i].p[0] = model->triangles[i].p[0];
-			world.triangles[i].p[1] = model->triangles[i].p[1];
-			world.triangles[i].p[2] = model->triangles[i].p[2];
+			triangles[i] = model->triangles[i];
+			triangles[i].type = 2;
+			triangles[i].p[0] = model->triangles[i].p[0] + offset;
+			triangles[i].p[1] = model->triangles[i].p[1] + offset;
+			triangles[i].p[2] = model->triangles[i].p[2] + offset;
+
+			triangles[i].normal[0] = model->triangles[i].normal[0];
+			triangles[i].normal[1] = model->triangles[i].normal[1];
+			triangles[i].normal[2] = model->triangles[i].normal[2];
+
 			
 			//std::cout << "Face World Triangle: " << i << "Vertex World Triangle: " << world.triangles[i].p[1] << " | Face Model Triangle: " << i << "Vertex Model Triangle: " <<  model->triangles[i].p[1] << '\n';
 		};
-
-		memcpy(uniformBuffersMapped[0].world, &world, sizeof(world));
-		memcpy(uniformBuffersMapped[1].world, &world, sizeof(world));
 	};
 
 	void updateCubePositions()
 	{
 		//Cubes
-		world.cubes[0].color 		= glm::vec4(1., 0.,0.,0.);
-		world.cubes[0].bounds[0] 	= glm::vec4(5.5, 0.0, .0, 0.);
-		world.cubes[0].bounds[1] 	= glm::vec4(6, 0.5, 0.5, 0.);
-		world.cubes[0].fuzz 		= 0.25;
-		world.cubes[0].refraction_index = 1.5;
-		world.cubes[0].type 		= 0;
-
-		memcpy(uniformBuffersMapped[0].world, &world, sizeof(world));
-		memcpy(uniformBuffersMapped[1].world, &world, sizeof(world));
+		Cube cube;
+		cube.color 		= glm::vec4(1., 0.,0.,0.);
+		cube.bounds[0] 	= glm::vec4(5.5, 0.0, .0, 0.);
+		cube.bounds[1] 	= glm::vec4(6, 0.5, 0.5, 0.);
+		cube.fuzz 		= 0.25;
+		cube.refraction_index = 1.5;
+		cube.type 	= 0;
 	};
 
 	void updateSpherePositions()
@@ -211,8 +206,8 @@ class App : public IVulkanApp
 		int sphere_index = 0;
 		std::random_device dev;
 		std::mt19937 rng(dev());
-		std::uniform_real_distribution<> random_double(-1.f, 1.f);
-		std::uniform_real_distribution<> random_double2(0.f, .5f);
+		std::uniform_real_distribution<> random_double(-1., 1.);
+		std::uniform_real_distribution<> random_double2(0., .5);
 		std::uniform_real_distribution<> random_color(0.f, 1.f);
 		std::uniform_real_distribution<> random_color2(.5f, 1.f);
 
@@ -221,80 +216,107 @@ class App : public IVulkanApp
 		glm::mat4 proj = glm::perspective(glm::radians(90.f), float(800./600.), 0.1f, FAR_PLANE);
 		proj[1][1] *= 1.;
 
-		world.spheres[sphere_index].center = glm::vec4(0.f, -1000.f, 0.f, 1.f);
-		world.spheres[sphere_index].color  = glm::vec4(.5f, 0.5f, 0.5f, 1.f);
-		world.spheres[sphere_index].radius = 1000.f;
-		world.spheres[sphere_index].type   = 0;
-		sphere_index++;
+		std::vector<std::shared_ptr<hittable>> spheres{};
 
+		spheres.emplace_back(new hittable(glm::vec4(0.f, -1000.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 1000., 0, 0, 0, 1));
+
+		// set up bounding box
+//		glm::vec4 rvec = glm::vec4(glm::vec3(spheres[sphere_index]->radius), 0.);
+//		aabb = AABB(aabb, spheres[sphere_index]->bbox);
+
+//// HERE
+		glm::vec4 centerStart = glm::vec4( 0.9 * random_double(rng), 0.2, 0.9*random_double(rng), 1.);
+		glm::vec4 centerEnd = centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f);
+		glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.f);
+
+		spheres.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), glm::vec4(glm::vec3(albedo), 1.f), 0.2f, 0, 0, 0, 1));
+
+//// END
+/*
 		for (int a = -11; a < 11; a++)
 		{
 			for (int b = -11; b < 11; b++)
 			{
 				auto choose_mat = random_double(rng);
-				glm::vec4 center = glm::vec4(a + 0.9 * random_double(rng), 0.2, b + 0.9*random_double(rng), 1.);
+				glm::vec4 centerStart = glm::vec4(a + 0.9 * random_double(rng), 0.2, b + 0.9*random_double(rng), 1.);
 
-				if ((glm::vec3(center) - glm::vec3(4, 0.2, 0)).length() > 0.9)
+				if ((glm::vec3(centerStart) - glm::vec3(4, 0.2, 0)).length() > 0.9)
 				{
 					if (choose_mat < 0.8)
 					{
-						glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.);
-						world.spheres[sphere_index].center = center;
-						world.spheres[sphere_index].color  = glm::vec4(albedo.r, albedo.g, albedo.b, 1.);
-						world.spheres[sphere_index].radius = 0.2f;
-						world.spheres[sphere_index].type   = 0;
-						sphere_index++;
+						glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.f);
+
+						spheres.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), albedo, .2, 0, 0, 0, 1));
 					}
 					else if (choose_mat < 0.95)
 					{	
-						glm::vec4 albedo = glm::vec4(random_color2(rng), random_color2(rng), random_color2(rng), 1.) * glm::vec4(random_color2(rng), random_color2(rng), random_color2(rng), 1.);
+						glm::vec4 albedo = glm::vec4(random_color2(rng), random_color2(rng), random_color2(rng), 1.) * glm::vec4(random_color2(rng), random_color2(rng), random_color2(rng), 1.f);
 						double fuzz = random_double2(rng);
 
-						world.spheres[sphere_index].center = center;
-						world.spheres[sphere_index].color  = albedo;
-						world.spheres[sphere_index].radius = 0.2f;
-						world.spheres[sphere_index].fuzz   = fuzz;
-						world.spheres[sphere_index].type   = 1;
-						sphere_index++;
+						spheres.emplace_back(new hittable(centerStart, albedo, .2, fuzz, 0, 1, 1));
 					}
 					else
 					{
-						world.spheres[sphere_index].center = center;
-						world.spheres[sphere_index].radius = 0.2f;
-						world.spheres[sphere_index].refraction_index 	= 1.5;
-						world.spheres[sphere_index].type   = 2;
-						sphere_index++;
+						spheres.emplace_back(new hittable(centerStart, glm::vec4(0.1f, 0.1f, 0.1f, 1.f), .2, 0, 1.5, 2, 1));
 					};
 				};
 			};
 		};
+*/
+		spheres.emplace_back(new hittable(glm::vec4(0.f, 1.f, 0.f, 1.f), glm::vec4(0.1f, 0.1f, 0.1f, 1.f), 1., 0, 1.5, 2, 1));
+		spheres.emplace_back(new hittable(glm::vec4(-4.f,1.f, 0.f, 1.f), glm::vec4(.4f, 0.2f, 0.1f, 1.), 1., 0, 0, 0, 1));
+		spheres.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, 1));
 
-		world.spheres[sphere_index].center = glm::vec4(0., 1., 0., 1.);
-		world.spheres[sphere_index].refraction_index 	= 1.5;
-		world.spheres[sphere_index].radius = 1.f;
-		world.spheres[sphere_index].type   = 2;
-		sphere_index++;
 
-		world.spheres[sphere_index].center = glm::vec4(-4., 1., 0., 1.);
-		world.spheres[sphere_index].color  = glm::vec4(0.4, 0.2, 0.1, 1.);
-		world.spheres[sphere_index].radius = 1.f;
-		world.spheres[sphere_index].type   = 0;
-		sphere_index++;
+		for (int i = 0; i < 1; i++)
+		{
+			spheres.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, 1));
+		};
 
-		world.spheres[sphere_index].center = glm::vec4(4, 1., 0., 1.);
-		world.spheres[sphere_index].color  = glm::vec4(0.7, 0.6, 0.5, 1.);
-		world.spheres[sphere_index].radius = 1.f;
-		world.spheres[sphere_index].type   = 1;
+		bvh_node node(spheres);
 
-		memcpy(uniformBuffersMapped[0].world, &world, sizeof(world));
-		memcpy(uniformBuffersMapped[1].world, &world, sizeof(world));
+		flatten_tree(node);
+
+		std::cout << "Node BBOX: " << node.bbox << '\n';
+
+
+		std::cout << "Flat tree size: " << flat_tree.size() << '\n';
+	
+		flat_tree.insert(flat_tree.begin(), make_generic_hittable(hittable(node)));
+		flat_tree[0].left_index = 1;
+		flat_tree[0].right_index = 2;
+
+		for (size_t i = 0; i < flat_tree.size(); i++)
+		{
+			std::cout << "--------- INDEX "  << i << "---------------"<< '\n';
+			std::cout << "flat_tree[i].mat_type: " <<    flat_tree[i].mat_type << '\n';
+			std::cout << "flat_tree[i].object_type: " << flat_tree[i].object_type << '\n';
+
+			std::cout << "flat_tree[i].left_index: " << flat_tree[i].left_index<< '\n';
+			std::cout << "flat_tree[i].right_index: " << flat_tree[i].right_index<< '\n';
+
+			std::cout << "--------- INDEX "  << i << " END---------------"<< '\n';
+		};
+
+
+		storageBufferSize = sizeof(hittable) * flat_tree.size();
+
+		for (size_t i = 0; i < frames; i++)
+		{
+			Buffer::create(storageBufferSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, uniformBuffers[i].world, uniformBuffersMemory[i].world, VulkanConfig::device, VulkanConfig::physicalDevice);
+
+			vkMapMemory(VulkanConfig::device, uniformBuffersMemory[i].world, 0, storageBufferSize, 0, &uniformBuffersMapped[i].world);
+		};
+
+		memcpy(uniformBuffersMapped[0].world, flat_tree.data(), storageBufferSize);
+		memcpy(uniformBuffersMapped[1].world, flat_tree.data(), storageBufferSize);
 	};
 
 	void updateUniformBuffer(uint32_t currentImage)
 	{
 		UniformData ud;
-		ud.lookFrom = camera.cameraPos;
-		ud.lookAt   = camera.cameraFront;
+		ud.lookFrom = glm::vec4(camera.cameraPos, 1.);
+		ud.lookAt   = glm::vec4(camera.cameraFront, 1.);
 		ud.width   = VulkanConfig::swapChainExtent.width;
 		ud.height   = VulkanConfig::swapChainExtent.height;
 
@@ -417,7 +439,7 @@ class App : public IVulkanApp
 
 		layoutBindings[2].binding 		= 2;
 		layoutBindings[2].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
-		layoutBindings[2].descriptorType 	= VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		layoutBindings[2].descriptorType 	= VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		layoutBindings[2].descriptorCount 	= 1;
 		layoutBindings[2].pImmutableSamplers 	= nullptr;
 
@@ -439,11 +461,13 @@ class App : public IVulkanApp
 			throw std::runtime_error("Failed to create descriptor set layout!");
 		};	
 		
-		std::array<VkDescriptorPoolSize, 2> poolSizes{};
+		std::array<VkDescriptorPoolSize, 3> poolSizes{};
 		poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 		poolSizes[0].descriptorCount = static_cast<uint32_t>(frames) * 2;
-		poolSizes[1].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		poolSizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		poolSizes[1].descriptorCount = static_cast<uint32_t>(frames) * 2;
+		poolSizes[2].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+		poolSizes[2].descriptorCount = static_cast<uint32_t>(frames) * 2;
 
 		VkDescriptorPoolCreateInfo poolInfo
 		{
@@ -487,7 +511,7 @@ class App : public IVulkanApp
 			{
 				.buffer = uniformBuffers[i].world,
 				.offset = 0,
-				.range 	= sizeof(WorldInfo)
+				.range 	= storageBufferSize 
 			};
 
 			VkDescriptorImageInfo accumulationImageInfo 
@@ -526,7 +550,7 @@ class App : public IVulkanApp
 			descriptorWrites[2].dstSet = computeDescriptorSets[i];
 			descriptorWrites[2].dstBinding = 2;
 			descriptorWrites[2].dstArrayElement = 0;
-			descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
+			descriptorWrites[2].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 			descriptorWrites[2].descriptorCount = 1;
 			descriptorWrites[2].pBufferInfo = &bufferInfo;
 
@@ -1114,7 +1138,7 @@ class App : public IVulkanApp
 		UniformData ud;
 		ud.width = VulkanConfig::swapChainExtent.width;
 		ud.height = VulkanConfig::swapChainExtent.height;
-		for (uint32_t i = 0; i < SAMPLE_COUNT; i++)
+		for (int i = 0; i < SAMPLE_COUNT; i++)
 		{
 			std::cout << i + 1 << " out of " <<  SAMPLE_COUNT << " images finished.\n";
 			vkWaitForFences(VulkanConfig::device, 1, &computeFinished, VK_TRUE, UINT64_MAX);
