@@ -10,9 +10,8 @@ std::vector<hittable> flat_tree{};
 
 class bvh_node;
 
-hittable make_generic_hittable(hittable node);
+int append_node(const std::shared_ptr<hittable>& child);
 void flatten_tree(bvh_node node);
-int depth = 2;
 
 class bvh_node : public hittable
 {
@@ -57,8 +56,8 @@ class bvh_node : public hittable
 	};
 
 	private:
-		friend hittable make_generic_hittable(bvh_node node);
 		friend void flatten_tree(bvh_node node);
+		friend int append_node(const std::shared_ptr<hittable>& child);
 		std::shared_ptr<hittable> left;
 		std::shared_ptr<hittable> right;
 
@@ -88,50 +87,41 @@ class bvh_node : public hittable
 
 };
 
-hittable make_generic_hittable(hittable node)
+int append_node(const std::shared_ptr<hittable>& child) 
 {
-	hittable h;
-	h.bbox = node.bbox;
-	h.left_index = node.left_index;
-	h.right_index = node.right_index;
-	return h;
-};
+	int index = static_cast<int>(flat_tree.size());
 
-void flatten_tree(bvh_node node)
-{
-	if (node.left->object_type == 0 && node.right->object_type == 0)
+	flat_tree.push_back(*child);
+
+	if (child->object_type == 0)
 	{
-		hittable node_left = *node.left;
-		hittable node_right= *node.right;
+		auto child_node = std::static_pointer_cast<bvh_node>(child);
 
-		node_left.left_index = ++depth;
-		node_left.right_index = ++depth;
+		int left_index =  append_node(child_node->left);
+		int right_index = append_node(child_node->right);
 
-		node_right.left_index = ++depth;
-		node_right.right_index = ++depth;
-
-		flat_tree.push_back(make_generic_hittable(node_left));
-		flat_tree.push_back(make_generic_hittable(node_right));
-
-		std::shared_ptr<bvh_node> left =  std::static_pointer_cast<bvh_node>(node.left);
-		std::shared_ptr<bvh_node> right = std::static_pointer_cast<bvh_node>(node.right);
-
-		flatten_tree(*left);
-		flatten_tree(*right);
+		flat_tree[index].left_index = left_index;
+		flat_tree[index].right_index = right_index;
 	}
 	else
 	{
-		hittable node_left = *node.left;
-		hittable node_right= *node.right;
-		
-		node_left.left_index = 0;
-		node_left.right_index = 0;
+		flat_tree[index].left_index = 0;
+		flat_tree[index].right_index = 0;
+	}
 
-		node_right.left_index = 0;
-		node_right.right_index = 0;
+	return index;
+ };
 
 
-		flat_tree.push_back(node_left);
-		flat_tree.push_back(node_right);
-	};	
-};
+void flatten_tree(bvh_node node)
+{
+    flat_tree.clear();
+
+    flat_tree.push_back(static_cast<hittable&>(node));
+
+    int left_index = append_node(node.left);
+    int right_index = append_node(node.right);
+
+    flat_tree[0].left_index = left_index;
+    flat_tree[0].right_index = right_index;
+}
