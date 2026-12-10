@@ -527,13 +527,57 @@ bool hit_triangle(Triangle triangle, Ray r, inout HitRecord record, Interval ray
 
 double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t)
 {
-	double tx1 = (aabb.x.min - r.origin.x) * r.direction.x, tx2 = (aabb.x.max - r.origin.x) * r.direction.x;
-	double tmin = min(tx1, tx2), tmax = max(tx1, tx2);
-	double ty1 = (aabb.y.min - r.origin.y) * r.direction.y, ty2 = (aabb.y.max - r.origin.y) * r.direction.y;
-	tmin = max(tmin, min(ty1, ty2)), tmax = min(tmax, max(ty1, ty2));
-	double tz1 = (aabb.z.min - r.origin.z) * r.direction.z, tz2 = (aabb.z.max - r.origin.z) * r.direction.z;
-	tmin = max(tmin, min(tz1, tz2)), tmax = min(tmax, max(tz1, tz2));
-	if (tmax >= tmin && tmin < record.t && tmax > 0) return tmin; else return 1e30f;
+	vec4 bounds[2];
+	vec4 color;
+	double fuzz;
+	double refraction_index;
+	int type;
+
+	Cube cube;
+	cube.bounds[0] = vec4(aabb.x.min, aabb.y.min, aabb.z.min, 1.);
+	cube.bounds[1] = vec4(aabb.x.max, aabb.y.max, aabb.z.max, 1.);
+
+	bool sign[3];	
+
+	vec3 invdir = 1./r.direction;
+
+	sign[0] = (invdir.x < 0);
+	sign[1] = (invdir.y < 0);
+	sign[2] = (invdir.z < 0);
+
+	float tmin, tmax, tymin, tymax, tzmin, tzmax;
+
+	tmin = (cube.bounds[int(sign[0])].x - r.origin.x) * invdir.x;
+	tmax = (cube.bounds[1-int(sign[0])].x - r.origin.x) * invdir.x;
+
+	tymin = (cube.bounds[int(sign[1])].y - r.origin.y)     * invdir.y;
+	tymax = (cube.bounds[1 - int(sign[1])].y - r.origin.y) * invdir.y;
+
+	if ((tmin > tymax) || (tymin > tmax)) return 1e30f;
+
+	if (tymin > tmin) tmin = tymin;
+	if (tymax < tmax) tmax = tymax;
+
+	tzmin = (cube.bounds[int(sign[2])].z - r.origin.z)*invdir.z;
+	tzmax = (cube.bounds[1-int(sign[2])].z - r.origin.z)*invdir.z;
+
+	if ((tmin > tzmax) || (tzmin > tmax)) return 1e30f;
+
+	if (tzmin > tmin) tmin = tzmin;
+	if (tzmax < tmax) tmax = tzmax;
+
+	float t = tmin;
+
+	if (!interval_surrounds(t, ray_t))
+	{
+		t = tmax;
+		if (!interval_surrounds(t, ray_t))
+		{
+			return 1e30f;
+		};
+	};
+
+	return t;
 }
 
 void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ray_t)
@@ -710,7 +754,7 @@ vec3 ray_color(Ray r)
 	Ray scattered;
 	vec3 material;
 	HitRecord rec;
-
+//
 	for (int i = 0; i < MAX_DEPTH; i++)
 	{
 		if (i == MAX_DEPTH) return vec3(0.);
@@ -723,8 +767,8 @@ vec3 ray_color(Ray r)
 		{
 			if(scatter(r, rec, material, scattered))
 			{
-				attenuation = rec.normal;
-				//attenuation *= material;
+				//attenuation = rec.normal;
+				attenuation *= material;
 				//attenuation = vec3(1., 0., 0.);
 				continue;
 			};
