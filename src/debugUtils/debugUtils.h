@@ -59,3 +59,12 @@ inline void printMemory(const char* label)
         }
     }
 }
+
+inline std::ostream& operator << (std::ostream& os, const AABB& a)
+{
+	os << "[ " << a.x.min << ',' << a.x.max << "]\n"
+	<< "[ " << a.y.min << ',' << a.y.max << "]\n" 
+	<< "[ " << a.z.min << ',' << a.z.max << "]";
+
+	return os;
+}

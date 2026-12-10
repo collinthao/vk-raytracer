@@ -527,37 +527,57 @@ bool hit_triangle(Triangle triangle, Ray r, inout HitRecord record, Interval ray
 
 double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t)
 {
-	vec3 ray_orig = r.origin;
-	vec3 ray_dir  = r.direction;
+	vec4 bounds[2];
+	vec4 color;
+	double fuzz;
+	double refraction_index;
+	int type;
 
-	double t_enter = -1e30;
-	double t_exit = 1e30;
-	
-	for (int axis = 0; axis < 3; axis++)
+	Cube cube;
+	cube.bounds[0] = vec4(aabb.x.min, aabb.y.min, aabb.z.min, 1.);
+	cube.bounds[1] = vec4(aabb.x.max, aabb.y.max, aabb.z.max, 1.);
+
+	bool sign[3];	
+
+	vec3 invdir = 1./r.direction;
+
+	sign[0] = (invdir.x < 0);
+	sign[1] = (invdir.y < 0);
+	sign[2] = (invdir.z < 0);
+
+	float tmin, tmax, tymin, tymax, tzmin, tzmax;
+
+	tmin = (cube.bounds[int(sign[0])].x - r.origin.x) * invdir.x;
+	tmax = (cube.bounds[1-int(sign[0])].x - r.origin.x) * invdir.x;
+
+	tymin = (cube.bounds[int(sign[1])].y - r.origin.y)     * invdir.y;
+	tymax = (cube.bounds[1 - int(sign[1])].y - r.origin.y) * invdir.y;
+
+	if ((tmin > tymax) || (tymin > tmax)) return 1e30f;
+
+	if (tymin > tmin) tmin = tymin;
+	if (tymax < tmax) tmax = tymax;
+
+	tzmin = (cube.bounds[int(sign[2])].z - r.origin.z)*invdir.z;
+	tzmax = (cube.bounds[1-int(sign[2])].z - r.origin.z)*invdir.z;
+
+	if ((tmin > tzmax) || (tzmin > tmax)) return 1e30f;
+
+	if (tzmin > tmin) tmin = tzmin;
+	if (tzmax < tmax) tmax = tzmax;
+
+	float t = tmin;
+
+	if (!interval_surrounds(t, ray_t))
 	{
-		Interval ax = axis_interval(aabb, axis);
-		double adinv = 1./ray_dir[axis];
-
-		float t0 = float((ax.min - ray_orig[axis]) * adinv);
-		float t1 = float((ax.max - ray_orig[axis]) * adinv);
-		
-		if (adinv < 0.)
+		t = tmax;
+		if (!interval_surrounds(t, ray_t))
 		{
-			float temp = t0;
-			t0 = t1;
-			t1 = temp;
+			return 1e30f;
 		};
-	
-		t_enter = max(t_enter, t0);
-		t_exit = min(t_exit, t1);
-	
-		if (t_exit < t_enter) return 1e30f;
 	};
-		
-	if (t_exit < ray_t.min || t_enter > ray_t.max)
-		return 1e30;
 
-	return t_enter >= ray_t.min ? t_enter : t_exit;
+	return t;
 }
 
 void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ray_t)
@@ -579,8 +599,8 @@ void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ra
 		
 		Interval closest = Interval(ray_t.min, record.t);
 
-		double dist1 = hit_aabb(child1.bbox, r, record, ray_t);
-		double dist2 = hit_aabb(child2.bbox, r, record, ray_t);
+		double dist1 = hit_aabb(child1.bbox, r, record, closest);
+		double dist2 = hit_aabb(child2.bbox, r, record, closest);
 
 		if (dist1 > dist2)
 		{
