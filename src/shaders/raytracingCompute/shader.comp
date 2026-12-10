@@ -1,52 +1,16 @@
 #version 450 core 
 
 #define INFINITY 1.0/0.
+#define MAX_DEPTH 100
 #define PI 3.14592653
 #define SPHERE_COUNT 1 
 #define TRIANGLE_COUNT 2904 
 #define CUBE_COUNT 1 
 
-int ux = int(gl_GlobalInvocationID.x);
-int uy = int(gl_GlobalInvocationID.y);
-
-int lx = int(gl_LocalInvocationID.x);
-int ly = int(gl_LocalInvocationID.y);
-
-uint gState = 78213298;
-
-uint pcg_hash() {
-    uint state = gState * uint(747796405) + uint(2891336453);
-    uint word = ((state >> ((state >> 28) + 4)) ^ state) * uint(277803737);
-    return (word >> 22) ^ word;
-}
-
-float hash1() {
-    gState = pcg_hash();
-    return float(gState) / float(uint(0xffffffff));
-}
-
-vec3 hash3() {
-    return vec3(hash1(), hash1(), hash1());
-}
-
-float hash1(float min, float max) {
-    return hash1() * (max - min) + min;
-}
-
-vec3 hash3(float min, float max) {
-    return hash3() * (max - min) + min;
-}
-
-vec3 inUnitSphere(){
-    while(true) {
-        vec3 p = hash3(-1, 1);
-        if(dot(p,p) < 1) return p;
-    }
-}
-
-vec3 randomUnitVector() {
-    return normalize(inUnitSphere());
-}
+struct Interval
+{
+	double min, max;
+};
 
 struct Material
 {
@@ -60,15 +24,23 @@ struct Ray
 {
 	vec3 origin;
 	vec3 direction;
+	double time;
+};
+
+struct AABB
+{
+	Interval x,y,z;
 };
 
 struct Triangle
 {
 	vec4 p[3];
+	vec4 normal[3];
 	vec4 color;
 	double fuzz;
 	double refraction_index;
 	int type;
+	bool hasNormals;
 };
 
 struct Cube
@@ -82,12 +54,33 @@ struct Cube
 
 struct Sphere
 {
-	vec4 center;
+	AABB bbox;
+	vec4 centerStart;
+	vec4 centerEnd;
 	vec4 color;
 	double radius;
 	double fuzz;
 	double refraction_index;
 	int type;
+};
+
+struct Hittable
+{
+	AABB bbox;
+//	vec4 p[3];
+//	vec4 normal[3];
+//	vec4 bounds[2];
+	vec4 centerStart;
+	vec4 centerEnd;
+	vec4 color;
+	double radius;
+	double fuzz;
+	double refraction_index;
+	int mat_type;
+	int object_type;
+	int left_index;
+	int right_index;
+//	bool hasNormals;
 };
 
 struct HitRecord
@@ -99,25 +92,28 @@ struct HitRecord
 	bool front_face;
 };
 
-struct Interval
+struct BVH_Node 
 {
-	double min, max;
+	Sphere left;
+	Sphere right;
+	AABB bbox;
 };
+
+
+// UNIFORMS /////////////////////
 
 layout(binding = 0, rgba32f) uniform image2D accumulationImage;
 layout(binding = 1, rgba8) uniform writeonly image2D computeImage;
 
-layout(binding = 2) uniform WorldInfo
+layout(std430, binding = 2) readonly buffer WorldInfo
 {
-	Triangle   	triangles[TRIANGLE_COUNT];
-	Cube   		cubes[CUBE_COUNT];
-	Sphere 		spheres[SPHERE_COUNT];
+	Hittable hittables[];
 } world;
 
 layout(binding = 3) uniform UniformData
 {
-	vec3 lookFrom;
-	vec3 lookAt;
+	vec4 lookFrom;
+	vec4 lookAt;
 	int width, height;
 	int index;
 } ud;
@@ -134,18 +130,17 @@ vec3 surface_normals[6] =
 	vec3(0,0,-1)
 };
 
+// UID /////////////////////////
 
-int sampleIndex = 0;
-int rayIndex 	= ud.width * ud.height;
-int bounceIndex = uy * ud.width + ux + lx + ly;
+int ux = int(gl_GlobalInvocationID.x);
+int uy = int(gl_GlobalInvocationID.y);
 
-float fx = gl_GlobalInvocationID.x/ud.width;
-float fy = gl_GlobalInvocationID.y/ud.height;
+int lx = int(gl_LocalInvocationID.x);
+int ly = int(gl_LocalInvocationID.y);
 
-float 	image_width 	= ud.width;
-//float 	image_width 	= 800;
+uint gState = 78213298;
 
-// Camera
+// CAMERA ///////////////////////////////////////
 
 float   vfov 			= 20.;
 vec3	lookfrom		= vec3(13,2,3);
@@ -155,10 +150,14 @@ vec3 	vup			= vec3(0., 1., 0.);
 
 double defocus_angle 		= .62;
 //double defocus_angle 		= .0;
-double focus_dist 		= 8.0;
+double focus_dist 		= 10.0;
 
 vec3 	camera_center 		= lookfrom;
 
+// SCREEN ////////////////////////////////////
+
+float 	image_width 		= ud.width;
+//float image_width 		= 800;
 float 	aspect_ratio 		= 16./9.;
 float 	theta 			= radians(vfov);
 float   h 			= tan(theta/2.f);
@@ -169,73 +168,102 @@ int 	samples_per_pixel 	= 1;
 double pixel_samples_scale      = 1./samples_per_pixel;
 double 	viewport_width  	= viewport_height * (double(image_width)/image_height);
 
-vec3 w = normalize(lookfrom - lookat);
-vec3 u = normalize(cross(vup, w));
-vec3 v = normalize(cross(w, u));
+vec3 w 				= normalize(lookfrom - lookat);
+vec3 u 				= normalize(cross(vup, w));
+vec3 v 				= normalize(cross(w, u));
 
-vec3 viewport_u 	= float(viewport_width) * u;
-vec3 viewport_v 	= viewport_height * -v;
+vec3 viewport_u 		= float(viewport_width) * u;
+vec3 viewport_v 		= viewport_height * -v;
 
-vec3 pixel_delta_u     = viewport_u / image_width;	
-vec3 pixel_delta_v     = viewport_v / image_height;	
+vec3 pixel_delta_u     		= viewport_u / image_width;	
+vec3 pixel_delta_v     		= viewport_v / image_height;	
 
-vec3 viewport_upper_left = camera_center - (float(focus_dist) * w) - viewport_u/2 - viewport_v/2;
+vec3 viewport_upper_left 	= camera_center - (float(focus_dist) * w) - viewport_u/2 - viewport_v/2;
 
-vec3 pixel00_loc = viewport_upper_left + 0.5 * (pixel_delta_u) + 0.5 * ( pixel_delta_v);
+vec3 pixel00_loc 		= viewport_upper_left + 0.5 * (pixel_delta_u) + 0.5 * ( pixel_delta_v);
 
-double defocus_radius = focus_dist * tan(radians(float(defocus_angle)/2.));
+double defocus_radius 		= focus_dist * tan(radians(float(defocus_angle)/2.));
 
-vec3 defocus_disk_u = u * float(defocus_radius);
-vec3 defocus_disk_v = v * float(defocus_radius);
+vec3 defocus_disk_u 		= u * float(defocus_radius);
+vec3 defocus_disk_v 		= v * float(defocus_radius);
+
+// SCREEN END ////////////////////////////////
 
 Interval empty = Interval(INFINITY, -INFINITY);
 Interval universe = Interval(-INFINITY, INFINITY);
 
-vec3 at(Ray r, double t);
+// RECURSION STACKS /////////////////////////
 
-void set_face_normal(Ray r, inout HitRecord record, vec3 outward_normal);
+struct RayColorArgs
+{
+	Ray r;
+};
+RayColorArgs stack[10];
 
-bool hit_sphere(Sphere sphere, Ray r, inout HitRecord record, Interval ray_t);
+struct RayColorOut
+{
+	vec3 color;
+};
+RayColorOut colorStack[10];
 
+uint stackPos = 0;
+
+// RAY /////////////////////
+
+vec3 	defocus_disk_sample();
+vec3 	random_in_unit_disk();
+vec3 	sample_square(double rd);
+vec3 	at(Ray r, double t);
+Ray 	get_ray(int i, int j);
+void 	set_face_normal(Ray r, inout HitRecord record, vec3 outward_normal);
+bool 	vec_near_zero(vec3 v);
+double 	reflectance(double cosine, double ri);
+
+// INTERVAL ////////////////
+
+bool 	 interval_surrounds(double x, Interval i);
+bool 	 interval_contains(double x, Interval i);
+double 	 interval_size(Interval i);
+Interval expand(double delta);
+Interval axis_interval(AABB aabb, int n);
+
+// PRIMITIVE ////////////////
+
+bool hit_sphere(Hittable sphere, inout Ray r, inout HitRecord record, Interval ray_t);
 bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t);
-
+double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t);
+void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ray_t);
 bool hit_triangle(Triangle cube, Ray r, inout HitRecord record, Interval ray_t);
+bool hit(Hittable node, inout Ray r, inout HitRecord rec, Interval ray_t);
 
-bool hit(Ray r, inout HitRecord rec, Interval ray_t);
+// RECURSION ///////////////
 
-vec3 ray_color_d0 (Ray r);
-vec3 ray_color_d1 (Ray r);
-vec3 ray_color_d2 (Ray r);
-vec3 ray_color_d3 (Ray r);
-vec3 ray_color_d4 (Ray r);
-vec3 ray_color_d5 (Ray r);
-vec3 ray_color_d6 (Ray r);
-vec3 ray_color_d7 (Ray r);
-vec3 ray_color_d8 (Ray r);
-vec3 ray_color_d9 (Ray r);
-vec3 ray_color_d10(Ray r);
+vec3 ray_color(Ray r);
 
-double interval_size(Interval i);
+// MATERIAL /////////////////
 
-bool interval_contains(double x, Interval i);
+bool scatter_lambertian(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
+bool scatter_metal(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
+bool scatter_dielectric(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
+bool scatter(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
 
-bool interval_surrounds(double x, Interval i);
+// RANDOM //////////////////
 
-Ray get_ray(int i, int j);
+float hash1();
+float hash1(float min, float max);
+uint  pcg_hash();
+vec3  hash3();
+vec3  hash3(float min, float max);
+vec3  inUnitSphere();
+vec3  randomUnitVector();
 
-vec3 sample_square(double rd);
+// CUSTOM CONSTRUCTORS
 
-bool vec_near_zero(vec3 v);
+Ray ray(vec3 origin, vec3 direction, double time);
+Ray ray(vec3 origin, vec3 direction);
 
-bool scatter_lambertian(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
-bool scatter_metal(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
-bool scatter_dielectric(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
-bool scatter(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
-
-double reflectance(double cosine, double ri);
-
-vec3 defocus_disk_sample();
-vec3 random_in_unit_disk();
+AABB aabb(in Interval x, in Interval y, in Interval z);
+AABB aabb(in vec3 a, in vec3 b);
 
 void main()
 {
@@ -248,11 +276,13 @@ void main()
 	vec3 ray_direction = pixel_center - camera_center;
 
 	Ray r = get_ray(ux, uy);
-	pixelColor += ray_color_d0(r);
+
+	pixelColor += ray_color(r);
 
 	imageStore(accumulationImage, ivec2(gl_GlobalInvocationID.xy), vec4(pixelColor, 1.));
 
 	imageStore(computeImage, ivec2(gl_GlobalInvocationID.xy), vec4(pixelColor/ud.index, 1.));
+	//imageStore(computeImage, ivec2(gl_GlobalInvocationID.xy), vec4(vec3(0), 1.));
 }
 
 double reflectance(double cosine, double ri)
@@ -262,7 +292,7 @@ double reflectance(double cosine, double ri)
 	return r0 + (1-r0)*pow(float(1.-cosine), 5.f);
 }
 
-bool scatter(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
+bool scatter(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
 {
 	switch(rec.mat.type)
 	{
@@ -291,17 +321,18 @@ vec3 random_in_unit_disk()
 	return randomUnitVector();
 }
 
-bool scatter_metal(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
+bool scatter_metal(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
 {
 	vec3 reflected = reflect(r.direction, rec.normal);
 	reflected = normalize(reflected) + (float(rec.mat.fuzz) * randomUnitVector());
-	scattered = Ray(rec.p, reflected);
+	scattered = ray(rec.p, reflected, r.time);
+	r = scattered;
 	attenuation = rec.mat.color;
 	
 	return true;
 }
 
-bool scatter_lambertian(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
+bool scatter_lambertian(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
 {
 	vec3 scatter_direction = rec.normal + randomUnitVector();
 	
@@ -310,13 +341,14 @@ bool scatter_lambertian(in Ray r, inout HitRecord rec, inout vec3 attenuation, i
 		scatter_direction = rec.normal;
 	}; 
 	
-	scattered = Ray(rec.p, scatter_direction);
+	scattered = ray(rec.p, scatter_direction, r.time);
+	r = scattered;
 	attenuation = rec.mat.color;
 	
 	return (dot(scattered.direction, rec.normal) > 0);
 }
 
-bool scatter_dielectric(in Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
+bool scatter_dielectric(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
 {
 	attenuation = vec3(1.);
 	double ri = rec.front_face ? (1.0/rec.mat.refraction_index) : rec.mat.refraction_index;
@@ -337,7 +369,8 @@ bool scatter_dielectric(in Ray r, inout HitRecord rec, inout vec3 attenuation, i
 		direction = refract(unit_direction, rec.normal, float(ri));
 	};
 
-	scattered = Ray(rec.p, direction);
+	scattered = ray(rec.p, direction, r.time);
+	r = scattered;
 
 	return true;	
 }
@@ -379,8 +412,9 @@ Ray get_ray(int i, int j)
 		
 	vec3 ray_origin = (defocus_angle <= 0) ? camera_center : defocus_disk_sample();
 	vec3 ray_direction = pixel_sample - ray_origin;
+	double ray_time = hash1();
 	
-	return Ray(ray_origin, ray_direction);
+	return ray(ray_origin, ray_direction, ray_time);
 }
 
 double random_double(double min, double max, vec2 s)
@@ -388,9 +422,20 @@ double random_double(double min, double max, vec2 s)
 	return min + (max-min) * hash1();
 }
 
-double random_double(vec2 uv)
+// INTERVAL /////////////////////////
+
+Interval expand(Interval i, double delta)
 {
-	return hash1();
+	double padding = delta/2;
+	return Interval(i.min - padding, i.max + padding);
+}
+
+Interval axis_interval(AABB aabb, int n)
+{
+	if (n == 1) return aabb.y;
+	if (n == 2) return aabb.z;
+
+	return aabb.z;
 }
 
 double interval_size(Interval i)
@@ -408,44 +453,24 @@ bool interval_surrounds(double x, Interval i)
 	return i.min < x && x < i.max;
 }
 
-bool hit(Ray r, inout HitRecord rec, Interval ray_t)
+bool hit(Hittable node, inout Ray r, inout HitRecord rec, Interval ray_t)
 {
 	HitRecord temp_rec;
 	bool hit_anything = false;
 	
 	double closest_so_far = ray_t.max;
-	
-	for (int i = 0; i < SPHERE_COUNT; i++)
-	{
-		if (hit_sphere(world.spheres[i], r, temp_rec, Interval(ray_t.min, closest_so_far)))
-		{
-			hit_anything = true;
-			closest_so_far = temp_rec.t;
-			rec = temp_rec;
-		};
-	};
 
-	for (int i = 0; i < CUBE_COUNT; i++)
+	switch(node.object_type)
 	{
-		if (hit_cube(world.cubes[i], r, temp_rec, Interval(ray_t.min, closest_so_far)))
-		{
-			hit_anything = true;
-			closest_so_far = temp_rec.t;
-			rec = temp_rec;
-		};
+		case 1:
+			if (hit_sphere(node, r, temp_rec, Interval(ray_t.min, rec.t)))
+			{
+				hit_anything = true;
+				closest_so_far = temp_rec.t;
+				rec = temp_rec;
+			};
+			break;
 	};
-
-/*
-	for (int i = 0; i < TRIANGLE_COUNT; i++)
-	{
-		if (hit_triangle(world.triangles[i], r, temp_rec, Interval(ray_t.min, closest_so_far)))
-		{
-			hit_anything = true;
-			closest_so_far = temp_rec.t;
-			rec = temp_rec;
-		};
-	};
-*/
 	return hit_anything;
 }
 
@@ -462,7 +487,7 @@ bool hit_triangle(Triangle triangle, Ray r, inout HitRecord record, Interval ray
 
 	float NdotRayDirection = dot(n, r.direction);
 
-	if (abs(NdotRayDirection) < 0.001) // d is perp with n
+	if (abs(NdotRayDirection) < 0.000001) // d is perp with n
 	{
 		return false;
 	};
@@ -495,11 +520,84 @@ bool hit_triangle(Triangle triangle, Ray r, inout HitRecord record, Interval ray
 	record.p = at(r, t);
 	record.mat = Material(triangle.color.rgb, triangle.fuzz, triangle.refraction_index, triangle.type);
 
-	set_face_normal(r, record, normalize(n));
-	//record.front_face = dot(normalize(r.direction), normalize(n)) < 0;
-	//record.normal = normalize(n);
+	set_face_normal(r, record, n);
 
 	return true;
+}
+
+double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t)
+{
+	vec3 ray_orig = r.origin;
+	vec3 ray_dir  = r.direction;
+
+	double t_enter = -1e30;
+	double t_exit = 1e30;
+	
+	for (int axis = 0; axis < 3; axis++)
+	{
+		Interval ax = axis_interval(aabb, axis);
+		double adinv = 1./ray_dir[axis];
+
+		float t0 = float((ax.min - ray_orig[axis]) * adinv);
+		float t1 = float((ax.max - ray_orig[axis]) * adinv);
+		
+		if (adinv < 0.)
+		{
+			float temp = t0;
+			t0 = t1;
+			t1 = temp;
+		};
+	
+		t_enter = max(t_enter, t0);
+		t_exit = min(t_exit, t1);
+	
+		if (t_exit < t_enter) return 1e30f;
+	};
+		
+	if (t_exit < ray_t.min || t_enter > ray_t.max)
+		return 1e30;
+
+	return t_enter >= ray_t.min ? t_enter : t_exit;
+}
+
+void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ray_t)
+{
+	Hittable node = bvh_node, stack[32];
+	uint stackPtr = 0;
+	
+	while (true)
+	{
+		if (node.object_type != 0)
+		{
+			hit(node, r, record, ray_t);
+			if (stackPtr == 0) break; else node = stack[--stackPtr];
+			continue;
+		};		
+
+		Hittable child1 = world.hittables[node.left_index];
+		Hittable child2 = world.hittables[node.right_index];
+		
+		Interval closest = Interval(ray_t.min, record.t);
+
+		double dist1 = hit_aabb(child1.bbox, r, record, ray_t);
+		double dist2 = hit_aabb(child2.bbox, r, record, ray_t);
+
+		if (dist1 > dist2)
+		{
+			double d = dist1; dist1 = dist2; dist2 = d;;
+			Hittable c = child1; child1 = child2; child2 = c;
+		};
+
+		if (dist1 == 1e30f)
+		{
+			if (stackPtr == 0) break; else node = stack[--stackPtr];
+		}
+		else
+		{
+			node = child1;
+			if (dist2 != 1e30f)  stack[stackPtr++] = child2;
+		};
+	};
 }
 
 bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t)
@@ -579,9 +677,11 @@ bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t)
 	return true;
 }
 
-bool hit_sphere(Sphere sphere, Ray r, inout HitRecord record, Interval ray_t)
+bool hit_sphere(Hittable sphere, inout Ray r, inout HitRecord record, Interval ray_t)
 {
-	vec3 oc = sphere.center.xyz - r.origin;
+	Ray center = ray(sphere.centerStart.xyz, sphere.centerEnd.xyz - sphere.centerStart.xyz);
+	vec3 current_center = at(center, r.time);
+	vec3 oc = current_center - r.origin;
 	float a = pow(float(length(r.direction)), 2.);
 	float h = dot(r.direction, oc);
 	double c = pow(float(length(oc)), 2.) - pow(float(sphere.radius), 2.);
@@ -591,7 +691,7 @@ bool hit_sphere(Sphere sphere, Ray r, inout HitRecord record, Interval ray_t)
 	{
 		return false;
 	}
-		
+
 	double sqrtd = sqrt(discriminant);
 	double root = (h - sqrtd)/a;
 
@@ -606,8 +706,9 @@ bool hit_sphere(Sphere sphere, Ray r, inout HitRecord record, Interval ray_t)
 
 	record.t = root;
 	record.p = at(r, root);
-	record.mat = Material(sphere.color.rgb, sphere.fuzz, sphere.refraction_index, sphere.type);
-	vec3 outward_normal = (record.p - sphere.center.xyz)/float(sphere.radius);	
+	record.mat = Material(sphere.color.rgb, sphere.fuzz, sphere.refraction_index, sphere.mat_type);
+
+	vec3 outward_normal = (record.p - current_center)/float(sphere.radius);	
 	set_face_normal(r, record, outward_normal);
 
 	return true;
@@ -627,207 +728,102 @@ void set_face_normal(Ray r, inout HitRecord record, vec3 outward_normal)
 	record.normal = record.front_face ? outward_normal : -outward_normal;
 }
 
-vec3 ray_color_d10(Ray r)
+vec3 ray_color(Ray r)
 {
-	return vec3(0.);
-}
-
-vec3 ray_color_d9(Ray r)
-{
+	vec3 attenuation = vec3(1);
+	Ray scattered;
+	vec3 material;
 	HitRecord rec;
 
-	if (hit(r, rec, Interval(0.001, INFINITY)))
+	for (int i = 0; i < MAX_DEPTH; i++)
 	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
+		if (i == MAX_DEPTH) return vec3(0.);
+		
+		rec.t = 1e30f;
+
+		hit_bvh(world.hittables[0], r, rec, Interval(0.001, INFINITY));
+	
+		if (rec.t < 1e30f)
 		{
-			return attenuation * ray_color_d10(scattered);
-		};
-		return vec3(0.);
+			if(scatter(r, rec, material, scattered))
+			{
+				//attenuation = rec.normal;
+				attenuation *= material;
+				//attenuation = vec3(1., 0., 0.);
+				continue;
+			};
+		
+			return vec3(0.);
+		}
+
+		vec3 unit_direction = normalize(r.direction);
+		float a = 0.5*(unit_direction.y + 1.);
+		attenuation *= (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+		break;
 	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+	
+	return attenuation;
 }
 
-vec3 ray_color_d8(Ray r)
+
+// CUSTOM CONSTRUCTORS /////////////////////////////
+
+Ray ray(in vec3 origin, in vec3 direction)
 {
-	HitRecord rec;
-
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d9(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+	return Ray(origin, direction, 0);
 }
 
-vec3 ray_color_d7(Ray r)
+Ray ray(in vec3 origin, in vec3 direction, in double time)
 {
-	HitRecord rec;
-
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d8(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
-}
-vec3 ray_color_d6(Ray r)
-{
-	HitRecord rec;
-
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d7(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
-}
-vec3 ray_color_d5(Ray r)
-{
-	HitRecord rec;
-
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d6(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+	return Ray(origin, direction, time);
 }
 
-vec3 ray_color_d4(Ray r)
+AABB aabb(in Interval x, in Interval y, in Interval z)
 {
-	HitRecord rec;
-
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d5(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+	return AABB(x,y,z);	
 }
 
-vec3 ray_color_d3(Ray r)
+AABB aabb(in vec3 a, in vec3 b)
 {
-	HitRecord rec;
+	Interval x = (a[0] <= b[0]) ? Interval(a[0], b[0]) : Interval(b[0], a[0]);
+	Interval y = (a[1] <= b[1]) ? Interval(a[1], b[1]) : Interval(b[1], a[1]);
+	Interval z = (a[2] <= b[2]) ? Interval(a[2], b[2]) : Interval(b[2], a[2]);
 
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d4(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+	return AABB(x,y,z);	
 }
 
-vec3 ray_color_d2(Ray r)
-{
-	HitRecord rec;
+// RANDOM ///////////////////////////
 
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d3(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+uint pcg_hash() {
+    uint state = gState * uint(747796405) + uint(2891336453);
+    uint word = ((state >> ((state >> 28) + 4)) ^ state) * uint(277803737);
+    return (word >> 22) ^ word;
 }
 
-vec3 ray_color_d1(Ray r)
-{
-	HitRecord rec;
-
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d2(scattered);
-		};
-		return vec3(0.);
-	};
-
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+float hash1() {
+    gState = pcg_hash();
+    return float(gState) / float(uint(0xffffffff));
 }
 
-vec3 ray_color_d0(Ray r)
-{
-	HitRecord rec;
+vec3 hash3() {
+    return vec3(hash1(), hash1(), hash1());
+}
 
-	if (hit(r, rec, Interval(0.001, INFINITY)))
-	{
-		Ray scattered;
-		vec3 attenuation;
-		if(scatter(r, rec, attenuation, scattered))
-		{
-			return attenuation * ray_color_d1(scattered);
-	//		return attenuation;
-//			return rec.normal;
-		};
+float hash1(float min, float max) {
+    return hash1() * (max - min) + min;
+}
 
-		return vec3(0.);
-	}
-	vec3 unit_direction = normalize(r.direction);
-	float a = 0.5*(unit_direction.y + 1.);
-	return (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+vec3 hash3(float min, float max) {
+    return hash3() * (max - min) + min;
+}
+
+vec3 inUnitSphere(){
+    while(true) {
+        vec3 p = hash3(-1, 1);
+        if(dot(p,p) < 1) return p;
+    }
+}
+
+vec3 randomUnitVector() {
+    return normalize(inUnitSphere());
 }
