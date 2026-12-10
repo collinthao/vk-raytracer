@@ -232,7 +232,7 @@ Interval axis_interval(AABB aabb, int n);
 bool hit_sphere(Hittable sphere, inout Ray r, inout HitRecord record, Interval ray_t);
 bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t);
 double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t);
-void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ray_t);
+void hit_bvh(inout Ray r, inout HitRecord record, Interval ray_t);
 bool hit_triangle(Triangle cube, Ray r, inout HitRecord record, Interval ray_t);
 bool hit(Hittable node, inout Ray r, inout HitRecord rec, Interval ray_t);
 
@@ -580,41 +580,43 @@ double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t)
 	return t;
 }
 
-void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ray_t)
+void hit_bvh(inout Ray r, inout HitRecord record, Interval ray_t)
 {
-	Hittable node = bvh_node, stack[32];
+	uint stack[32];
 	uint stackPtr = 0;
+	uint nodeIndex = 0;
 	
 	while (true)
 	{
+		Hittable node = world.hittables[nodeIndex];
 		if (node.object_type != 0)
 		{
 			hit(node, r, record, ray_t);
-			if (stackPtr == 0) break; else node = stack[--stackPtr];
+			if (stackPtr == 0) break; else nodeIndex = stack[--stackPtr];
 			continue;
 		};		
 
-		Hittable child1 = world.hittables[node.left_index];
-		Hittable child2 = world.hittables[node.right_index];
+		uint child1 = node.left_index;
+		uint child2 = node.right_index;
 		
 		Interval closest = Interval(ray_t.min, record.t);
 
-		double dist1 = hit_aabb(child1.bbox, r, record, ray_t);
-		double dist2 = hit_aabb(child2.bbox, r, record, ray_t);
+		double dist1 = hit_aabb(world.hittables[child1].bbox, r, record, ray_t);
+		double dist2 = hit_aabb(world.hittables[child2].bbox, r, record, ray_t);
 
 		if (dist1 > dist2)
 		{
 			double d = dist1; dist1 = dist2; dist2 = d;;
-			Hittable c = child1; child1 = child2; child2 = c;
+			uint c = child1; child1 = child2; child2 = c;
 		};
 
 		if (dist1 == 1e30f)
 		{
-			if (stackPtr == 0) break; else node = stack[--stackPtr];
+			if (stackPtr == 0) break; else nodeIndex = stack[--stackPtr];
 		}
 		else
 		{
-			node = child1;
+			nodeIndex = child1;
 			if (dist2 != 1e30f)  stack[stackPtr++] = child2;
 		};
 	};
@@ -761,7 +763,7 @@ vec3 ray_color(Ray r)
 		
 		rec.t = 1e30f;
 
-		hit_bvh(world.hittables[0], r, rec, Interval(0.001, INFINITY));
+		hit_bvh(r, rec, Interval(0.001, INFINITY));
 	
 		if (rec.t < 1e30f)
 		{

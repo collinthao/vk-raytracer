@@ -10,14 +10,8 @@ std::vector<hittable> flat_tree{};
 
 class bvh_node;
 
-<<<<<<< HEAD
-hittable make_generic_hittable(hittable node);
-void flatten_tree(bvh_node node);
-int depth = 2;
-=======
 int append_node(const std::shared_ptr<hittable>& child);
 void flatten_tree(bvh_node node);
->>>>>>> bugfix/bvh
 
 class bvh_node : public hittable
 {
@@ -62,13 +56,9 @@ class bvh_node : public hittable
 	};
 
 	private:
-<<<<<<< HEAD
-		friend hittable make_generic_hittable(bvh_node node);
-		friend void flatten_tree(bvh_node node);
-=======
 		friend void flatten_tree(bvh_node node);
 		friend int append_node(const std::shared_ptr<hittable>& child);
->>>>>>> bugfix/bvh
+
 		std::shared_ptr<hittable> left;
 		std::shared_ptr<hittable> right;
 
@@ -98,55 +88,6 @@ class bvh_node : public hittable
 
 };
 
-<<<<<<< HEAD
-hittable make_generic_hittable(hittable node)
-{
-	hittable h;
-	h.bbox = node.bbox;
-	h.left_index = node.left_index;
-	h.right_index = node.right_index;
-	return h;
-};
-
-void flatten_tree(bvh_node node)
-{
-	if (node.left->object_type == 0 && node.right->object_type == 0)
-	{
-		hittable node_left = *node.left;
-		hittable node_right= *node.right;
-
-		node_left.left_index = ++depth;
-		node_left.right_index = ++depth;
-
-		node_right.left_index = ++depth;
-		node_right.right_index = ++depth;
-
-		flat_tree.push_back(make_generic_hittable(node_left));
-		flat_tree.push_back(make_generic_hittable(node_right));
-
-		std::shared_ptr<bvh_node> left =  std::static_pointer_cast<bvh_node>(node.left);
-		std::shared_ptr<bvh_node> right = std::static_pointer_cast<bvh_node>(node.right);
-
-		flatten_tree(*left);
-		flatten_tree(*right);
-	}
-	else
-	{
-		hittable node_left = *node.left;
-		hittable node_right= *node.right;
-		
-		node_left.left_index = 0;
-		node_left.right_index = 0;
-
-		node_right.left_index = 0;
-		node_right.right_index = 0;
-
-
-		flat_tree.push_back(node_left);
-		flat_tree.push_back(node_right);
-	};	
-};
-=======
 int append_node(const std::shared_ptr<hittable>& child) 
 {
 	int index = static_cast<int>(flat_tree.size());
@@ -185,4 +126,3 @@ void flatten_tree(bvh_node node)
     flat_tree[0].left_index = left_index;
     flat_tree[0].right_index = right_index;
 }
->>>>>>> bugfix/bvh

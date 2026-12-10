@@ -21,7 +21,7 @@ class App : public IVulkanApp
 	constexpr static int SPHERE_COUNT 	= 488;
 	constexpr static int CUBE_COUNT 	= 1;
 	constexpr static int TRIANGLE_COUNT 	= 2904;
-	constexpr static int SAMPLE_COUNT 	= 10;
+	constexpr static int SAMPLE_COUNT 	= 200;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
