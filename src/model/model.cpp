@@ -574,7 +574,12 @@ Mesh Model::processMesh(aiMesh*mesh, const aiScene * scene)
 		vector.y = mesh->mVertices[i].y;
 		vector.z = mesh->mVertices[i].z;
 		vertex.pos = vector;
-		
+
+		vector.x = mesh->mNormals[i].x;
+		vector.y = mesh->mNormals[i].y;
+		vector.z = mesh->mNormals[i].z;
+		vertex.normal = vector;
+
 		vertices.push_back(vertex);
 	}
 	for (unsigned int i = 0; i < mesh->mNumFaces; i++)
@@ -586,11 +591,15 @@ Mesh Model::processMesh(aiMesh*mesh, const aiScene * scene)
 		for (unsigned int j = 0; j < face.mNumIndices; j++)
 		{
 			const glm::vec3& pos = vertices[face.mIndices[j]].pos;
-			triangle.p[j] 	= glm::vec4(pos.x, pos.y, pos.z ,0.);
-			triangle.color 	= glm::vec4(1., 0.,0.,0.);
-			triangle.fuzz 	= 0.25;
-			triangle.refraction_index = 1.5;
-			triangle.type 	= 2;
+			const glm::vec3& n = vertices[face.mIndices[j]].normal;
+			
+			triangle.p[j] 			= glm::vec4(pos.x, pos.y, pos.z ,0.);
+			triangle.normal[j] 		= glm::vec4(n.x, n.y, n.z, 0.);
+			triangle.color 			= glm::vec4(1., 0.,0.,0.);
+			triangle.fuzz 			= 0.25;
+			triangle.refraction_index 	= 1.5;
+			triangle.type 			= 2;
+			triangle.hasNormals 		= true;
 
 			triangles.push_back(triangle);
 		}

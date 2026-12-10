@@ -1,7 +1,7 @@
 #version 450 core 
 
 #define INFINITY 1.0/0.
-#define MAX_DEPTH 100
+#define MAX_DEPTH 10
 #define PI 3.14592653
 #define SPHERE_COUNT 1 
 #define TRIANGLE_COUNT 2904 
@@ -599,8 +599,13 @@ void hit_bvh(Hittable bvh_node, inout Ray r, inout HitRecord record, Interval ra
 		
 		Interval closest = Interval(ray_t.min, record.t);
 
+<<<<<<< HEAD
 		double dist1 = hit_aabb(child1.bbox, r, record, closest);
 		double dist2 = hit_aabb(child2.bbox, r, record, closest);
+=======
+		double dist1 = hit_aabb(child1.bbox, r, record, ray_t);
+		double dist2 = hit_aabb(child2.bbox, r, record, ray_t);
+>>>>>>> bugfix/bvh
 
 		if (dist1 > dist2)
 		{
@@ -754,7 +759,11 @@ vec3 ray_color(Ray r)
 	Ray scattered;
 	vec3 material;
 	HitRecord rec;
+<<<<<<< HEAD
 
+=======
+//
+>>>>>>> bugfix/bvh
 	for (int i = 0; i < MAX_DEPTH; i++)
 	{
 		if (i == MAX_DEPTH) return vec3(0.);

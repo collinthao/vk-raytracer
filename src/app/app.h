@@ -21,7 +21,7 @@ class App : public IVulkanApp
 	constexpr static int SPHERE_COUNT 	= 488;
 	constexpr static int CUBE_COUNT 	= 1;
 	constexpr static int TRIANGLE_COUNT 	= 2904;
-	constexpr static int SAMPLE_COUNT 	= 1;
+	constexpr static int SAMPLE_COUNT 	= 10;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
@@ -268,11 +268,6 @@ class App : public IVulkanApp
 		spheres.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, 1));
 
 
-		for (int i = 0; i < 1; i++)
-		{
-			spheres.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, 1));
-		};
-
 		bvh_node node(spheres);
 
 		flatten_tree(node);
@@ -282,16 +277,12 @@ class App : public IVulkanApp
 
 		std::cout << "Flat tree size: " << flat_tree.size() << '\n';
 	
-		flat_tree.insert(flat_tree.begin(), make_generic_hittable(hittable(node)));
-		flat_tree[0].left_index = 1;
-		flat_tree[0].right_index = 2;
-
 		for (size_t i = 0; i < flat_tree.size(); i++)
 		{
 			std::cout << "--------- INDEX "  << i << "---------------"<< '\n';
 			std::cout << "flat_tree[i].mat_type: " <<    flat_tree[i].mat_type << '\n';
 			std::cout << "flat_tree[i].object_type: " << flat_tree[i].object_type << '\n';
-
+			std::cout << "flat_tree[i].aabb: " << flat_tree[i].bbox<< '\n';
 			std::cout << "flat_tree[i].left_index: " << flat_tree[i].left_index<< '\n';
 			std::cout << "flat_tree[i].right_index: " << flat_tree[i].right_index<< '\n';
 

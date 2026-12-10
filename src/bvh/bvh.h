@@ -10,9 +10,14 @@ std::vector<hittable> flat_tree{};
 
 class bvh_node;
 
+<<<<<<< HEAD
 hittable make_generic_hittable(hittable node);
 void flatten_tree(bvh_node node);
 int depth = 2;
+=======
+int append_node(const std::shared_ptr<hittable>& child);
+void flatten_tree(bvh_node node);
+>>>>>>> bugfix/bvh
 
 class bvh_node : public hittable
 {
@@ -57,8 +62,13 @@ class bvh_node : public hittable
 	};
 
 	private:
+<<<<<<< HEAD
 		friend hittable make_generic_hittable(bvh_node node);
 		friend void flatten_tree(bvh_node node);
+=======
+		friend void flatten_tree(bvh_node node);
+		friend int append_node(const std::shared_ptr<hittable>& child);
+>>>>>>> bugfix/bvh
 		std::shared_ptr<hittable> left;
 		std::shared_ptr<hittable> right;
 
@@ -88,6 +98,7 @@ class bvh_node : public hittable
 
 };
 
+<<<<<<< HEAD
 hittable make_generic_hittable(hittable node)
 {
 	hittable h;
@@ -135,3 +146,43 @@ void flatten_tree(bvh_node node)
 		flat_tree.push_back(node_right);
 	};	
 };
+=======
+int append_node(const std::shared_ptr<hittable>& child) 
+{
+	int index = static_cast<int>(flat_tree.size());
+
+	flat_tree.push_back(*child);
+
+	if (child->object_type == 0)
+	{
+		auto child_node = std::static_pointer_cast<bvh_node>(child);
+
+		int left_index =  append_node(child_node->left);
+		int right_index = append_node(child_node->right);
+
+		flat_tree[index].left_index = left_index;
+		flat_tree[index].right_index = right_index;
+	}
+	else
+	{
+		flat_tree[index].left_index = 0;
+		flat_tree[index].right_index = 0;
+	}
+
+	return index;
+ };
+
+
+void flatten_tree(bvh_node node)
+{
+    flat_tree.clear();
+
+    flat_tree.push_back(static_cast<hittable&>(node));
+
+    int left_index = append_node(node.left);
+    int right_index = append_node(node.right);
+
+    flat_tree[0].left_index = left_index;
+    flat_tree[0].right_index = right_index;
+}
+>>>>>>> bugfix/bvh
