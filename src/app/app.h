@@ -5,6 +5,7 @@
 #include "../core/vkRAII/texture.h"
 #include "../debugUtils/debugUtils.h"
 #include "../primitive/primitive.h"
+#include "../objectTypes/objectTypes.hpp"
 #include "../bvh/bvh.h"
 #include <random>
 #include <thread>
@@ -18,13 +19,11 @@ class App : public IVulkanApp
 	~App(){};
 
 	constexpr static int frames 		= 2;
-	constexpr static int SPHERE_COUNT 	= 488;
-	constexpr static int CUBE_COUNT 	= 1;
-	constexpr static int TRIANGLE_COUNT 	= 2904;
-	constexpr static int SAMPLE_COUNT 	= 200;
+	constexpr static int SAMPLE_COUNT 	= 10;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
+	std::vector<std::shared_ptr<hittable>> hittables{};
 
 	Model * model;
 	AABB aabb;
@@ -131,9 +130,7 @@ class App : public IVulkanApp
 		IVulkanApp::init(window);	
 		loadModel();
 		setupUniformBuffers();
-		updateSpherePositions();
-		updateCubePositions();
-		updateTrianglePositions();
+		loadHittables();
 		setupSampler();
 		setupComputeImage();
 		setupComputeImageView();
@@ -168,24 +165,9 @@ class App : public IVulkanApp
 
 	void updateTrianglePositions()
 	{
-		glm::vec4 offset = glm::vec4(0., 1., 0., 0.);
-		std::vector<Triangle> triangles;
-		triangles.resize(TRIANGLE_COUNT);
-
-		for (size_t i = 0; i < TRIANGLE_COUNT; i++)
+		for (size_t i = 0; i < model->triangles.size(); i++)
 		{
-			triangles[i] = model->triangles[i];
-			triangles[i].type = 2;
-			triangles[i].p[0] = model->triangles[i].p[0] + offset;
-			triangles[i].p[1] = model->triangles[i].p[1] + offset;
-			triangles[i].p[2] = model->triangles[i].p[2] + offset;
-
-			triangles[i].normal[0] = model->triangles[i].normal[0];
-			triangles[i].normal[1] = model->triangles[i].normal[1];
-			triangles[i].normal[2] = model->triangles[i].normal[2];
-
-			
-			//std::cout << "Face World Triangle: " << i << "Vertex World Triangle: " << world.triangles[i].p[1] << " | Face Model Triangle: " << i << "Vertex Model Triangle: " <<  model->triangles[i].p[1] << '\n';
+			hittables.emplace_back(new hittable(model->triangles[i].p, model->triangles[i].normal, glm::vec4(1., 0., 0. ,1.), 1., 0, 0, LAMBERTIAN, TRIANGLE, 0));
 		};
 	};
 
@@ -216,23 +198,12 @@ class App : public IVulkanApp
 		glm::mat4 proj = glm::perspective(glm::radians(90.f), float(800./600.), 0.1f, FAR_PLANE);
 		proj[1][1] *= 1.;
 
-		std::vector<std::shared_ptr<hittable>> spheres{};
+		hittables.emplace_back(new hittable(glm::vec4(0.f, -1000.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 1000., 0, 0, 0, 1));
 
-		spheres.emplace_back(new hittable(glm::vec4(0.f, -1000.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 1000., 0, 0, 0, 1));
-
-		// set up bounding box
-//		glm::vec4 rvec = glm::vec4(glm::vec3(spheres[sphere_index]->radius), 0.);
-//		aabb = AABB(aabb, spheres[sphere_index]->bbox);
-
-//// HERE
 		glm::vec4 centerStart = glm::vec4( 0.9 * random_double(rng), 0.2, 0.9*random_double(rng), 1.);
 		glm::vec4 centerEnd = centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f);
 		glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.f);
-
-		spheres.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), glm::vec4(glm::vec3(albedo), 1.f), 0.2f, 0, 0, 0, 1));
-
-//// END
-
+/*
 		for (int a = -11; a < 11; a++)
 		{
 			for (int b = -11; b < 11; b++)
@@ -246,37 +217,40 @@ class App : public IVulkanApp
 					{
 						glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.f);
 
-						spheres.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), albedo, .2, 0, 0, 0, 1));
+						hittables.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), albedo, .2, 0, 0, 0, 1));
 					}
 					else if (choose_mat < 0.95)
 					{	
 						glm::vec4 albedo = glm::vec4(random_color2(rng), random_color2(rng), random_color2(rng), 1.) * glm::vec4(random_color2(rng), random_color2(rng), random_color2(rng), 1.f);
 						double fuzz = random_double2(rng);
 
-						spheres.emplace_back(new hittable(centerStart, albedo, .2, fuzz, 0, 1, 1));
+						hittables.emplace_back(new hittable(centerStart, albedo, .2, fuzz, 0, 1, 1));
 					}
 					else
 					{
-						spheres.emplace_back(new hittable(centerStart, glm::vec4(0.1f, 0.1f, 0.1f, 1.f), .2, 0, 1.5, 2, 1));
+						hittables.emplace_back(new hittable(centerStart, glm::vec4(0.1f, 0.1f, 0.1f, 1.f), .2, 0, 1.5, 2, 1));
 					};
 				};
 			};
 		};
 
-		spheres.emplace_back(new hittable(glm::vec4(0.f, 1.f, 0.f, 1.f), glm::vec4(0.1f, 0.1f, 0.1f, 1.f), 1., 0, 1.5, 2, 1));
-		spheres.emplace_back(new hittable(glm::vec4(-4.f,1.f, 0.f, 1.f), glm::vec4(.4f, 0.2f, 0.1f, 1.), 1., 0, 0, 0, 1));
-		spheres.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, 1));
+		hittables.emplace_back(new hittable(glm::vec4(0.f, 1.f, 0.f, 1.f), glm::vec4(0.1f, 0.1f, 0.1f, 1.f), 1., 0, 1.5, 2, SPHERE));
+		hittables.emplace_back(new hittable(glm::vec4(-4.f,1.f, 0.f, 1.f), glm::vec4(.4f, 0.2f, 0.1f, 1.), 1., 0, 0, 0, SPHERE));
+		hittables.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, SPHERE));
+*/
+	};
 
+	void loadHittables()
+	{
+		updateCubePositions();
+		updateSpherePositions();
+	//	updateTrianglePositions();
 
-		bvh_node node(spheres);
+		bvh_node node(hittables);
 
 		flatten_tree(node);
 
-		std::cout << "Node BBOX: " << node.bbox << '\n';
 
-
-		std::cout << "Flat tree size: " << flat_tree.size() << '\n';
-	
 		for (size_t i = 0; i < flat_tree.size(); i++)
 		{
 			std::cout << "--------- INDEX "  << i << "---------------"<< '\n';
@@ -301,6 +275,7 @@ class App : public IVulkanApp
 
 		memcpy(uniformBuffersMapped[0].world, flat_tree.data(), storageBufferSize);
 		memcpy(uniformBuffersMapped[1].world, flat_tree.data(), storageBufferSize);
+
 	};
 
 	void updateUniformBuffer(uint32_t currentImage)

@@ -605,7 +605,6 @@ Mesh Model::processMesh(aiMesh*mesh, const aiScene * scene)
 		}
 	}
 
-	std::cout << "Number of triangles: " << triangles.size() << '\n';
 	if (mesh->mMaterialIndex >= 0)
 	{
 		aiMaterial * material = scene->mMaterials[mesh->mMaterialIndex];

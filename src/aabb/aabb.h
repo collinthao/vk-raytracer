@@ -8,15 +8,12 @@ struct Interval
 	{
 		min = a;
 		max = b;
-//		std::cout << "min: " << min << '|' << "max:" << max << '\n';
 	};
 
 	Interval(const Interval& a, const Interval& b)
 	{
 		min = a.min <= b.min ? a.min : b.min;
-//		std::cout << "Min: " << min << '\n';
 		max = a.max >= b.max ? a.max : b.max;
-//		std::cout << "Max: " << max << '\n';
 	};
 	double min, max;
 };
@@ -26,7 +23,7 @@ inline std::ostream& operator << (std::ostream& os, const Interval& a)
 	os << "[ " << a.min << ',' << a.max << "]";
 
 	return os;
-}
+};
 
 
 struct AABB
@@ -47,12 +44,6 @@ struct AABB
 		x = Interval(box0.x, box1.x);
 		y = Interval(box0.y, box1.y);
 		z = Interval(box0.z, box1.z);
-		
-		std::cout << "Creating invervals from these boxes: \n";
-
-		std::cout << "Interval: " << x << '\n';
-		std::cout << "Interval: " << y << '\n';
-		std::cout << "Interval: " << z << '\n';
 	};
 
 	Interval axis_interval(int n)
