@@ -605,8 +605,8 @@ void hit_bvh(inout Ray r, inout HitRecord record, Interval ray_t)
 		
 		Interval closest = Interval(ray_t.min, record.t);
 
-		double dist1 = hit_aabb(world.hittables[child1].bbox, r, record, closest);
-		double dist2 = hit_aabb(world.hittables[child2].bbox, r, record, closest);
+		double dist1 = hit_aabb(world.hittables[child1].bbox, r, record, ray_t);
+		double dist2 = hit_aabb(world.hittables[child2].bbox, r, record, ray_t);
 
 		if (dist1 > dist2)
 		{
