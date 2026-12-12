@@ -19,7 +19,7 @@ class App : public IVulkanApp
 	~App(){};
 
 	constexpr static int frames 		= 2;
-	constexpr static int SAMPLE_COUNT 	= 10;
+	constexpr static int SAMPLE_COUNT 	= 100;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
@@ -174,17 +174,20 @@ class App : public IVulkanApp
 	void updateCubePositions()
 	{
 		//Cubes
-		Cube cube;
-		cube.color 		= glm::vec4(1., 0.,0.,0.);
-		cube.bounds[0] 	= glm::vec4(5.5, 0.0, .0, 0.);
-		cube.bounds[1] 	= glm::vec4(6, 0.5, 0.5, 0.);
-		cube.fuzz 		= 0.25;
-		cube.refraction_index = 1.5;
-		cube.type 	= 0;
+		hittable cube;
+//		cube.color 		= glm::vec4(1., 0.,0.,0.);
+//		cube.bounds[0] 	= glm::vec4(5.5, 0.0, .0, 0.);
+//		cube.bounds[1] 	= glm::vec4(6, 0.5, 0.5, 0.);
+//		cube.fuzz 		= 0.25;
+//		cube.refraction_index = 1.5;
+//		cube.type 	= 0;
+//		cube.type 	= 0;
 	};
 
 	void updateSpherePositions()
 	{
+		hittables.clear();
+
 		int sphere_index = 0;
 		std::random_device dev;
 		std::mt19937 rng(dev());
@@ -203,7 +206,7 @@ class App : public IVulkanApp
 		glm::vec4 centerStart = glm::vec4( 0.9 * random_double(rng), 0.2, 0.9*random_double(rng), 1.);
 		glm::vec4 centerEnd = centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f);
 		glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.f);
-/*
+
 		for (int a = -11; a < 11; a++)
 		{
 			for (int b = -11; b < 11; b++)
@@ -237,20 +240,20 @@ class App : public IVulkanApp
 		hittables.emplace_back(new hittable(glm::vec4(0.f, 1.f, 0.f, 1.f), glm::vec4(0.1f, 0.1f, 0.1f, 1.f), 1., 0, 1.5, 2, SPHERE));
 		hittables.emplace_back(new hittable(glm::vec4(-4.f,1.f, 0.f, 1.f), glm::vec4(.4f, 0.2f, 0.1f, 1.), 1., 0, 0, 0, SPHERE));
 		hittables.emplace_back(new hittable(glm::vec4(4.f, 1.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 1., 0, 0, 1, SPHERE));
-*/
+
 	};
 
 	void loadHittables()
 	{
 		updateCubePositions();
 		updateSpherePositions();
-	//	updateTrianglePositions();
+//		updateTrianglePositions();
 
 		bvh_node node(hittables);
 
 		flatten_tree(node);
 
-
+/*
 		for (size_t i = 0; i < flat_tree.size(); i++)
 		{
 			std::cout << "--------- INDEX "  << i << "---------------"<< '\n';
@@ -262,7 +265,7 @@ class App : public IVulkanApp
 
 			std::cout << "--------- INDEX "  << i << " END---------------"<< '\n';
 		};
-
+*/
 
 		storageBufferSize = sizeof(hittable) * flat_tree.size();
 
@@ -274,8 +277,6 @@ class App : public IVulkanApp
 		};
 
 		memcpy(uniformBuffersMapped[0].world, flat_tree.data(), storageBufferSize);
-		memcpy(uniformBuffersMapped[1].world, flat_tree.data(), storageBufferSize);
-
 	};
 
 	void updateUniformBuffer(uint32_t currentImage)
@@ -619,7 +620,6 @@ class App : public IVulkanApp
 			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
 			1, &copyRegion
 		);	
-
 
 		transitionImageLayout(VK_ACCESS_TRANSFER_WRITE_BIT, 0, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, VK_IMAGE_ASPECT_COLOR_BIT, swapChainImages[imageIndex], commandBuffer);
 
