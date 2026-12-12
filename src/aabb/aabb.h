@@ -15,6 +15,12 @@ struct Interval
 		min = a.min <= b.min ? a.min : b.min;
 		max = a.max >= b.max ? a.max : b.max;
 	};
+
+	double size() const
+	{
+		return max - min;
+	};
+
 	double min, max;
 };
 
@@ -25,9 +31,12 @@ inline std::ostream& operator << (std::ostream& os, const Interval& a)
 	return os;
 };
 
+const Interval interval_empty = Interval(+INFINITY, -INFINITY);
+const Interval interval_universe = Interval(-INFINITY, +INFINITY);
 
-struct AABB
+class AABB
 {
+	public:
 	AABB() = default;
 	AABB(Interval x, Interval y, Interval z)
 	: x(x), y(y), z(z) {};
@@ -54,5 +63,16 @@ struct AABB
 		return x;
 	}
 
+	int longest_axis() const
+	{
+		if (x.size() > y.size())
+			return x.size() > z.size() ? 0 : 2;
+		else
+			return y.size() > z.size() ? 1 : 2;
+	};
+
 	Interval x,y,z;
 };
+
+const AABB aabb_empty = AABB(interval_empty, interval_empty, interval_empty);
+const AABB aabb_universe = AABB(interval_universe, interval_universe, interval_universe);

@@ -21,12 +21,15 @@ class bvh_node : public hittable
 
 	bvh_node(std::vector<std::shared_ptr<hittable>>& objects, size_t start, size_t end)
 	{
-		std::random_device dev;
-		std::mt19937 rng(dev());
-		std::uniform_int_distribution<> random_int(0, 2);
+		bbox = aabb_empty;
 
-		int axis = random_int(rng);
-
+		for (size_t object_index = start; object_index < end; object_index++)
+		{
+			bbox = AABB(bbox, objects[object_index]->bbox);
+		};
+	
+		int axis = bbox.longest_axis();
+		
 		auto comparator = (axis == 0) ? box_x_compare 
 				: (axis == 1) ? box_y_compare 
 					      : box_z_compare;
@@ -51,8 +54,6 @@ class bvh_node : public hittable
 			left  	 = std::make_shared<bvh_node>(objects, start, mid);
 			right 	 = std::make_shared<bvh_node>(objects, mid, end);
 		};	
-
-		bbox = AABB(left->bbox, right->bbox);
 	};
 
 	private:
