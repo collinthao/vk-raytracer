@@ -86,6 +86,8 @@ struct HitRecord
 	vec3 p;
 	vec3 normal;
 	double t;
+	double u;
+	double v;
 	bool front_face;
 };
 
@@ -95,7 +97,6 @@ struct BVH_Node
 	Sphere right;
 	AABB bbox;
 };
-
 
 // UNIFORMS /////////////////////
 
@@ -145,7 +146,7 @@ vec3	lookfrom		= vec3(13,2,3);
 vec3	lookat 			= vec3(0, 0, -1);
 vec3 	vup			= vec3(0., 1., 0.);
 
-double defocus_angle 		= .62;
+double defocus_angle 		= .30;
 //double defocus_angle 		= .0;
 double focus_dist 		= 10.0;
 
@@ -244,6 +245,10 @@ bool scatter_metal(inout Ray r, inout HitRecord rec, inout vec3 attenuation, ino
 bool scatter_dielectric(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
 bool scatter(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
 
+// TEXTURE ////////////////////
+
+vec3 texture_value(double scale, inout double u, inout double v, in vec3 p, vec4 c1, vec4 c2);
+
 // RANDOM //////////////////
 
 float hash1();
@@ -261,6 +266,9 @@ Ray ray(vec3 origin, vec3 direction);
 
 AABB aabb(in Interval x, in Interval y, in Interval z);
 AABB aabb(in vec3 a, in vec3 b);
+
+// UV ///////////////////////
+void get_sphere_uv(in vec3 p, inout double u, inout double v);
 
 void main()
 {
@@ -339,7 +347,9 @@ bool scatter_lambertian(inout Ray r, inout HitRecord rec, inout vec3 attenuation
 	
 	scattered = ray(rec.p, scatter_direction, r.time);
 	r = scattered;
-	attenuation = rec.mat.color;
+	//attenuation = rec.mat.color;
+
+	attenuation = texture_value(0.5, rec.u, rec.v, rec.p, vec4(0.), vec4(1.));
 	
 	return (dot(scattered.direction, rec.normal) > 0);
 }
@@ -732,10 +742,12 @@ bool hit_sphere(Hittable sphere, inout Ray r, inout HitRecord record, Interval r
 
 	record.t = root;
 	record.p = at(r, root);
-	record.mat = Material(sphere.color.rgb, sphere.fuzz, sphere.refraction_index, sphere.mat_type);
 
 	vec3 outward_normal = (record.p - current_center)/float(sphere.radius);	
 	set_face_normal(r, record, outward_normal);
+
+	get_sphere_uv(outward_normal, record.u, record.v);
+	record.mat = Material(sphere.color.rgb, sphere.fuzz, sphere.refraction_index, sphere.mat_type);
 
 	return true;
 }
@@ -773,9 +785,7 @@ vec3 ray_color(Ray r)
 		{
 			if(scatter(r, rec, material, scattered))
 			{
-				//attenuation = rec.normal;
 				attenuation *= material;
-				//attenuation = vec3(1., 0., 0.);
 				continue;
 			};
 		
@@ -852,4 +862,29 @@ vec3 inUnitSphere(){
 
 vec3 randomUnitVector() {
     return normalize(inUnitSphere());
+}
+
+// TEXTURE ////////////////////
+
+vec3 texture_value(double scale, inout double u, inout double v, in vec3 p, vec4 c1, vec4 c2)
+{
+	//double inv_scale = 1.0/h.scale;
+	double inv_scale = 1.0;
+	int xInteger = int(floor(inv_scale * p.x));
+	int yInteger = int(floor(inv_scale * p.y));
+	int zInteger = int(floor(inv_scale * p.z));
+	
+	bool isEven = (xInteger + yInteger + zInteger) % 2 == 0;
+	
+	return isEven ? vec3(1.) : vec3(0.);
+}
+
+// UV ///////////////////////////
+void get_sphere_uv(in vec3 p, inout double u, inout double v)
+{
+	double theta = acos(-p.y);
+	double phi   = atan(-p.z, p.x) + PI;
+
+	u = phi / (2*PI);
+	v = theta/PI;
 }

@@ -19,7 +19,7 @@ class App : public IVulkanApp
 	~App(){};
 
 	constexpr static int frames 		= 2;
-	constexpr static int SAMPLE_COUNT 	= 100;
+	constexpr static int SAMPLE_COUNT 	= 10;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
@@ -38,6 +38,14 @@ class App : public IVulkanApp
 	VkFence 				computeFinished;
 	VkDescriptorSetLayout 			computeDescriptorSetLayout;
 	std::array<VkDescriptorSet, frames> 	computeDescriptorSets;
+
+	enum Scene
+	{
+		BVH = 0,
+		TEXTURE_MAP,
+	};
+
+	Scene scene{BVH};
 
 	VkSampler      sampler;
 
@@ -245,9 +253,20 @@ class App : public IVulkanApp
 
 	void loadHittables()
 	{
-		updateCubePositions();
-		updateSpherePositions();
-//		updateTrianglePositions();
+		
+		switch (scene)
+		{
+			case BVH:
+		//		updateCubePositions();
+				updateSpherePositions();
+		//		updateTrianglePositions();
+				break;
+			case TEXTURE_MAP:
+				updateCubePositions();
+		//		updateSpherePositions();
+				updateTrianglePositions();
+				break;
+		};
 
 		bvh_node node(hittables);
 
