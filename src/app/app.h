@@ -43,14 +43,16 @@ class App : public IVulkanApp
 	{
 		BVH = 0,
 		TEXTURE_MAP,
+		EARTH,
 	};
 
-	Scene scene{BVH};
+	Scene scene{EARTH};
 
 	VkSampler      sampler;
 
 	struct
 	{
+		vk::Texture earth;
 		vk::Texture compute;
 		vk::Texture accumulation;
 	} textures;		
@@ -136,6 +138,8 @@ class App : public IVulkanApp
 	void init(GLFWwindow* window)
 	{
 		IVulkanApp::init(window);	
+		setupEarthTexture();
+		setupEarthImageView();
 		loadModel();
 		setupUniformBuffers();
 		loadHittables();
@@ -190,6 +194,26 @@ class App : public IVulkanApp
 //		cube.refraction_index = 1.5;
 //		cube.type 	= 0;
 //		cube.type 	= 0;
+	};
+
+	void updateSphereEarth()
+	{
+		hittables.clear();
+
+		int sphere_index = 0;
+		std::random_device dev;
+		std::mt19937 rng(dev());
+		std::uniform_real_distribution<> random_double(-1., 1.);
+		std::uniform_real_distribution<> random_double2(0., .5);
+		std::uniform_real_distribution<> random_color(0.f, 1.f);
+		std::uniform_real_distribution<> random_color2(.5f, 1.f);
+
+//		glm::mat4 model = glm::mat4(1.);
+		glm::mat4 view = camera.getViewMatrix();
+		glm::mat4 proj = glm::perspective(glm::radians(90.f), float(800./600.), 0.1f, FAR_PLANE);
+		proj[1][1] *= 1.;
+
+		hittables.emplace_back(new hittable(glm::vec4(0.f, 0.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 2., 0, 0, 0, 1));
 	};
 
 	void updateSpherePositions()
@@ -266,6 +290,10 @@ class App : public IVulkanApp
 		//		updateSpherePositions();
 				updateTrianglePositions();
 				break;
+			case EARTH:
+				updateSphereEarth();
+				break;
+
 		};
 
 		bvh_node node(hittables);
@@ -409,7 +437,7 @@ class App : public IVulkanApp
 	{
 		VkDescriptorPool descriptorPool;
 
-		std::array<VkDescriptorSetLayoutBinding, 4> layoutBindings{};
+		std::array<VkDescriptorSetLayoutBinding, 5> layoutBindings{};
 		
 		layoutBindings[0].binding 		= 0;
 		layoutBindings[0].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
@@ -435,6 +463,12 @@ class App : public IVulkanApp
 		layoutBindings[3].descriptorCount 	= 1;
 		layoutBindings[3].pImmutableSamplers 	= nullptr;
 
+		layoutBindings[4].binding 		= 4;
+		layoutBindings[4].stageFlags 		= VK_SHADER_STAGE_COMPUTE_BIT;
+		layoutBindings[4].descriptorType 	= VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		layoutBindings[4].descriptorCount 	= 1;
+		layoutBindings[4].pImmutableSamplers 	= nullptr;
+
 		VkDescriptorSetLayoutCreateInfo layoutInfo
 		{
 			.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
@@ -447,13 +481,16 @@ class App : public IVulkanApp
 			throw std::runtime_error("Failed to create descriptor set layout!");
 		};	
 		
-		std::array<VkDescriptorPoolSize, 3> poolSizes{};
+		std::array<VkDescriptorPoolSize, 4> poolSizes{};
 		poolSizes[0].type = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
 		poolSizes[0].descriptorCount = static_cast<uint32_t>(frames) * 2;
 		poolSizes[1].type = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
 		poolSizes[1].descriptorCount = static_cast<uint32_t>(frames) * 2;
 		poolSizes[2].type = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 		poolSizes[2].descriptorCount = static_cast<uint32_t>(frames) * 2;
+		poolSizes[3].type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+		poolSizes[3].descriptorCount = static_cast<uint32_t>(frames) * 2;
+
 
 		VkDescriptorPoolCreateInfo poolInfo
 		{
@@ -514,7 +551,14 @@ class App : public IVulkanApp
 				.imageLayout = VK_IMAGE_LAYOUT_GENERAL
 			};
 
-			std::array<VkWriteDescriptorSet, 4> descriptorWrites{};
+			VkDescriptorImageInfo earthImageInfo 
+			{
+				.sampler = sampler, 
+				.imageView = textures.earth.imageView, 
+				.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+			};
+
+			std::array<VkWriteDescriptorSet, 5> descriptorWrites{};
 			
 			descriptorWrites[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
 			descriptorWrites[0].dstSet = computeDescriptorSets[i];
@@ -547,6 +591,14 @@ class App : public IVulkanApp
 			descriptorWrites[3].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER;
 			descriptorWrites[3].descriptorCount = 1;
 			descriptorWrites[3].pBufferInfo = &uniformBufferInfo;
+
+			descriptorWrites[4].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+			descriptorWrites[4].dstSet = computeDescriptorSets[i];
+			descriptorWrites[4].dstBinding = 4;
+			descriptorWrites[4].dstArrayElement = 0;
+			descriptorWrites[4].descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+			descriptorWrites[4].descriptorCount = 1;
+			descriptorWrites[4].pImageInfo = &earthImageInfo;
 
 			vkUpdateDescriptorSets(VulkanConfig::device, static_cast<uint32_t>(descriptorWrites.size()), descriptorWrites.data(),0, nullptr);	
 		};
@@ -1015,6 +1067,177 @@ class App : public IVulkanApp
 		viewInfo.subresourceRange.layerCount = 1;
 
 		if (vkCreateImageView(VulkanConfig::device, &viewInfo, nullptr, &textures.compute.imageView))
+		{
+			throw std::runtime_error("failed to create image view!");	
+		};
+	};
+
+	void setupEarthTexture()
+	{
+		const std::string path = ROOT_DIR + "/resource/textures/earthmap.jpg";
+		int texWidth, texHeight, texChannels;
+		stbi_uc* pixels = stbi_load(path.c_str(), &texWidth, &texHeight, &texChannels, STBI_rgb_alpha);		
+		
+		if (!pixels)
+		{
+			throw std::runtime_error("failed to load texture image!");	
+		};
+		
+		VkDeviceSize imageSize = texWidth * texHeight * 4;
+		int mipLevels = static_cast<uint32_t>(std::floor(std::log2(std::max(texWidth, texHeight)))) + 1;	
+	
+		VkBuffer stagingBuffer;
+		VkDeviceMemory stagingBufferMemory;
+		
+		Buffer::create(imageSize, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT|VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, stagingBuffer, stagingBufferMemory, VulkanConfig::device, VulkanConfig::physicalDevice);		
+		
+		void * data;
+		vkMapMemory(VulkanConfig::device, stagingBufferMemory, 0, imageSize, 0, &data);
+		
+		memcpy(data, pixels, static_cast<size_t>(imageSize));	
+		vkUnmapMemory(VulkanConfig::device, stagingBufferMemory);
+		
+		stbi_image_free(pixels);
+		
+		VkImageCreateInfo imageInfo{
+			.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+			.flags = 0,
+			.imageType = VK_IMAGE_TYPE_2D,
+			.format = VK_FORMAT_R8G8B8A8_SRGB,
+			.mipLevels = static_cast<uint32_t>(mipLevels),
+			.arrayLayers = 1,
+			.samples = VK_SAMPLE_COUNT_1_BIT,
+			.tiling = VK_IMAGE_TILING_OPTIMAL,
+			.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,		 
+			.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+			.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED};
+
+		imageInfo.extent.width = static_cast<uint32_t>(texWidth);
+		imageInfo.extent.height = static_cast<uint32_t>(texHeight);
+		imageInfo.extent.depth = 1;
+
+		if(vkCreateImage(VulkanConfig::device, &imageInfo, nullptr, &textures.earth.image))
+		{
+			throw std::runtime_error("failed to create image!");
+		};	
+		
+		VkMemoryRequirements memRequirements;
+		vkGetImageMemoryRequirements(VulkanConfig::device, textures.earth.image, &memRequirements);
+		
+		VkMemoryAllocateInfo allocInfo{
+			.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+			.allocationSize = memRequirements.size,
+			.memoryTypeIndex = findMemoryType(memRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)
+		};
+		
+		if (vkAllocateMemory(VulkanConfig::device, &allocInfo, nullptr, &textures.earth.imageMemory) != VK_SUCCESS)
+		{
+			throw std::runtime_error("failed to allocate image memory!");	
+		};
+		
+		vkBindImageMemory(VulkanConfig::device, textures.earth.image, textures.earth.imageMemory, 0);
+		
+		VkCommandBuffer commandBuffer = CommandBuffer::beginSingleTimeCommands(VulkanConfig::device);		
+		
+		VkImageMemoryBarrier barrier{
+			.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+			.srcAccessMask = 0,
+			.dstAccessMask = 0,
+			.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+			.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+			.image = textures.earth.image};
+
+		barrier.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; 
+		barrier.subresourceRange.baseMipLevel = 0;
+		barrier.subresourceRange.levelCount = 1;
+		barrier.subresourceRange.baseArrayLayer = 0;
+		barrier.subresourceRange.layerCount = 1;
+
+		VkPipelineStageFlags srcStage;
+		VkPipelineStageFlags dstStage;
+		
+		barrier.srcAccessMask = 0;
+		barrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+
+		srcStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+		dstStage = VK_PIPELINE_STAGE_TRANSFER_BIT;		
+		vkCmdPipelineBarrier(
+			commandBuffer,
+			srcStage, dstStage,
+			0,
+			0, nullptr,
+			0, nullptr,
+			1, &barrier);	
+		
+		CommandBuffer::endSingleTimeCommands(commandBuffer, VulkanConfig::graphicsAndComputeQueue, VulkanConfig::device);		
+
+		commandBuffer = CommandBuffer::beginSingleTimeCommands(VulkanConfig::device);	
+		
+		VkBufferImageCopy region{
+			.bufferOffset = 0,
+			.bufferRowLength = 0,
+			.bufferImageHeight = 0,
+			.imageOffset = {0,0,0},
+			.imageExtent = {static_cast<uint32_t>(texWidth), static_cast<uint32_t>(texHeight), 1}
+		};	
+
+		region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		region.imageSubresource.mipLevel = 0;
+		region.imageSubresource.baseArrayLayer = 0;
+		region.imageSubresource.layerCount = 1;
+
+		vkCmdCopyBufferToImage(
+			commandBuffer,
+			stagingBuffer,
+			textures.earth.image,
+			VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+			1,
+			&region);	
+	
+		CommandBuffer::endSingleTimeCommands(commandBuffer, VulkanConfig::graphicsAndComputeQueue, VulkanConfig::device);
+
+		commandBuffer = CommandBuffer::beginSingleTimeCommands(VulkanConfig::device);	
+		barrier.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+		barrier.newLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+
+		barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		barrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+		
+		srcStage = VK_PIPELINE_STAGE_TRANSFER_BIT;	
+		dstStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;	
+		vkCmdPipelineBarrier(
+		commandBuffer,
+		srcStage, dstStage,
+		0,
+		0, nullptr,
+		0, nullptr,
+		1, &barrier);	
+		
+		CommandBuffer::endSingleTimeCommands(commandBuffer, VulkanConfig::graphicsAndComputeQueue, VulkanConfig::device);		
+
+		vkDestroyBuffer(VulkanConfig::device, stagingBuffer, nullptr);
+		vkFreeMemory(VulkanConfig::device, stagingBufferMemory, nullptr);
+	}	
+
+	void setupEarthImageView()
+	{
+		VkImageViewCreateInfo viewInfo
+		{
+			.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+			.image = textures.earth.image,
+			.viewType = VK_IMAGE_VIEW_TYPE_2D,
+			.format = VK_FORMAT_R8G8B8A8_SRGB
+		};		
+
+		viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+		viewInfo.subresourceRange.baseMipLevel = 0;
+		viewInfo.subresourceRange.levelCount = 1;
+		viewInfo.subresourceRange.baseArrayLayer = 0;
+		viewInfo.subresourceRange.layerCount = 1;
+
+		if (vkCreateImageView(VulkanConfig::device, &viewInfo, nullptr, &textures.earth.imageView))
 		{
 			throw std::runtime_error("failed to create image view!");	
 		};
