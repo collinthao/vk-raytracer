@@ -196,7 +196,7 @@ vec3 defocus_disk_v 		= v * float(defocus_radius);
 
 // GENERATE NOISE /////////////////////////////
 
-double randFloat[POINT_COUNT];
+vec3 randVec[POINT_COUNT];
 int permx[POINT_COUNT];
 int permy[POINT_COUNT];
 int permz[POINT_COUNT];
@@ -263,7 +263,8 @@ bool scatter(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray
 // PERLIN /////////////////////
 void generatePerlinNoise();
 void perlin_generate_perm(inout int p[256]);
-double trilinear_interp(float c[2][2][2], double u, double v, double w);
+vec3 perlin_interp(float c[2][2][2], double u, double v, double w);
+vec3 turb(in vec3 p, int depth);
 
 // TEXTURE ////////////////////
 
@@ -372,7 +373,7 @@ bool scatter_lambertian(inout Ray r, inout HitRecord rec, inout vec3 attenuation
 	scattered = ray(rec.p, scatter_direction, r.time);
 	r = scattered;
 
-	attenuation = rec.mat.hasTexture ? texture_value_noise(rec.p) : rec.mat.color;
+	attenuation = rec.mat.hasTexture ? vec3(.5) * (1 + sin(4. * rec.p.z + 10 * turb(rec.p, 7))) : rec.mat.color;
 	
 	return (dot(scattered.direction, rec.normal) > 0);
 }
@@ -888,11 +889,27 @@ vec3 randomUnitVector() {
 }
 
 // PERLIN ///////////////////
+vec3 turb(in vec3 p, int depth)
+{
+	float accum = 0.;
+	vec3 temp_p = p;
+	float weight = 1.;
+	
+	for (int i = 0; i < depth; i++)
+	{
+		accum += weight * texture_value_noise(temp_p).r;
+		weight *= 0.5;
+		temp_p *= 2;
+	};
+	
+	return vec3(abs(accum));
+}
+
 void generatePerlinNoise()
 {
 	for (int i = 0; i < POINT_COUNT; i++)
 	{
-		randFloat[i] = hash1();
+		randVec[i] = normalize(hash3());
 	};	
 
 	perlin_generate_perm(permx);
@@ -918,19 +935,24 @@ void perlin_generate_perm(inout int p[256])
 
 }
 
-double trilinear_interp(float c[2][2][2], double u, double v, double w)
+double perlin_interp(vec3 c[2][2][2], double u, double v, double w)
 {
+	double uu = u*u*(3-2*u);
+	double vv = v*v*(3-2*v);
+	double ww = w*w*(3-2*w);
 	double accum = 0.;
+
 	for (int i = 0; i < 2; i++)
 	{
 		for (int j = 0; j < 2; j++)
 		{
 			for (int k = 0; k < 2; k++)
 			{
-				accum += (i * u + (1-i) * (1-u))
-					*(j * v + (1-j) * (1-v))
-					*(k * w + (1-k) * (1-w))
-					*c[i][j][k];
+				vec3 weight_v = vec3(u-i,v-j,w-k);
+				accum += (i * uu + (1-i) * (1-uu))
+					*(j * vv + (1-j) * (1-vv))
+					*(k * ww + (1-k) * (1-ww))
+					* dot(c[i][j][k], weight_v);
 			};
 		};
 	};
@@ -949,7 +971,7 @@ vec3 texture_value_noise(in vec3 p)
 	int i = int(floor(p.x));
 	int j = int(floor(p.y));
 	int k = int(floor(p.z));
-	float c[2][2][2];
+	vec3 c[2][2][2];
 	
 	for (int di = 0; di < 2; di++)
 	{
@@ -957,12 +979,13 @@ vec3 texture_value_noise(in vec3 p)
 		{
 			for (int dk = 0; dk < 2; dk++)
 			{
-				c[di][dj][dk] = float(randFloat[permx[(i+di)&255] ^ permy[(j+dj)&255] ^ permz[(k+dk)&255]]);
+				c[di][dj][dk] = randVec[permx[(i+di)&255] ^ permy[(j+dj)&255] ^ permz[(k+dk)&255]];
 			};
 		};
 	};
 
-	return vec3(trilinear_interp(c,u,v,w));
+	//return 0.5 * (1. + vec3(perlin_interp(c,u,v,w)));
+	return vec3(perlin_interp(c,u,v,w));
 }
 
 vec3 texture_value_sampler(double scale, inout double u, inout double v, in vec3 p, vec4 c1, vec4 c2)
