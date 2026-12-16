@@ -44,9 +44,10 @@ class App : public IVulkanApp
 		BVH = 0,
 		TEXTURE_MAP,
 		EARTH,
+		PERLIN_NOISE,
 	};
 
-	Scene scene{EARTH};
+	Scene scene{PERLIN_NOISE};
 
 	VkSampler      sampler;
 
@@ -179,7 +180,7 @@ class App : public IVulkanApp
 	{
 		for (size_t i = 0; i < model->triangles.size(); i++)
 		{
-			hittables.emplace_back(new hittable(model->triangles[i].p, model->triangles[i].normal, glm::vec4(1., 0., 0. ,1.), 1., 0, 0, LAMBERTIAN, TRIANGLE, 0));
+			hittables.emplace_back(new hittable(model->triangles[i].p, model->triangles[i].normal, glm::vec4(1., 0., 0. ,1.), 1., 0, 0, LAMBERTIAN, TRIANGLE, 0, false));
 		};
 	};
 
@@ -214,6 +215,27 @@ class App : public IVulkanApp
 		proj[1][1] *= 1.;
 
 		hittables.emplace_back(new hittable(glm::vec4(0.f, 0.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 2., 0, 0, 0, 1));
+	};
+
+	void updateSpherePerlinNoise()
+	{
+		hittables.clear();
+
+		int sphere_index = 0;
+		std::random_device dev;
+		std::mt19937 rng(dev());
+		std::uniform_real_distribution<> random_double(-1., 1.);
+		std::uniform_real_distribution<> random_double2(0., .5);
+		std::uniform_real_distribution<> random_color(0.f, 1.f);
+		std::uniform_real_distribution<> random_color2(.5f, 1.f);
+
+//		glm::mat4 model = glm::mat4(1.);
+		glm::mat4 view = camera.getViewMatrix();
+		glm::mat4 proj = glm::perspective(glm::radians(90.f), float(800./600.), 0.1f, FAR_PLANE);
+		proj[1][1] *= 1.;
+
+		hittables.emplace_back(new hittable(glm::vec4(0.f, -1000.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 1000., 0, 0, 0, SPHERE, true));
+		hittables.emplace_back(new hittable(glm::vec4(0.f, 2.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 2., 0, 0, 0, SPHERE, true));
 	};
 
 	void updateSpherePositions()
@@ -252,7 +274,7 @@ class App : public IVulkanApp
 					{
 						glm::vec4 albedo = glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.) * glm::vec4(random_color(rng), random_color(rng), random_color(rng), 1.f);
 
-						hittables.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), albedo, .2, 0, 0, 0, 1));
+						hittables.emplace_back(new hittable(centerStart, centerStart + glm::vec4(0.f, random_double2(rng), 0.f, 0.f), albedo, .2, 0, 0, 0, 1, false));
 					}
 					else if (choose_mat < 0.95)
 					{	
@@ -293,6 +315,9 @@ class App : public IVulkanApp
 			case EARTH:
 				updateSphereEarth();
 				break;
+			case PERLIN_NOISE:
+				updateSpherePerlinNoise();
+				break;
 
 		};
 
@@ -309,6 +334,7 @@ class App : public IVulkanApp
 			std::cout << "flat_tree[i].aabb: " << flat_tree[i].bbox<< '\n';
 			std::cout << "flat_tree[i].left_index: " << flat_tree[i].left_index<< '\n';
 			std::cout << "flat_tree[i].right_index: " << flat_tree[i].right_index<< '\n';
+			std::cout << "flat_tree[i].hasTexture: " << flat_tree[i].hasTexture << '\n';
 
 			std::cout << "--------- INDEX "  << i << " END---------------"<< '\n';
 		};

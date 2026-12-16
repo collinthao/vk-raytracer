@@ -37,9 +37,9 @@ struct alignas(16) hittable
 {
 	hittable() = default;	
 
-	hittable(glm::vec4 c, glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot)
+	hittable(glm::vec4 c, glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot, bool hasTexture = false)
 	: bbox(c - glm::vec4(glm::vec3(radius), 0.), c + glm::vec4(glm::vec3(radius), 0.)), centerStart(c), centerEnd(c), color(color),
-	radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt), object_type(ot) 
+	radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt), object_type(ot), hasTexture(hasTexture) 
 	{
 		p[0] = glm::vec4(0.f);
 		p[1] = glm::vec4(0.f);
@@ -50,8 +50,8 @@ struct alignas(16) hittable
 		normal[2] = glm::vec4(0.f);
 	};
 
-	hittable(glm::vec4 pt[3], glm::vec4 nm[3], glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot, bool hasNormals)
-	: color(color), radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt), object_type(ot)
+	hittable(glm::vec4 pt[3], glm::vec4 nm[3], glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot, bool hasNormals, bool hasTexture = false)
+	: color(color), radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt), object_type(ot), hasTexture(hasTexture)
 	{
 		p[0] = pt[0];
 		p[1] = pt[1];
@@ -100,9 +100,9 @@ struct alignas(16) hittable
 		bbox = AABB{x,y,z};
 	};
 
-	hittable(glm::vec4 c1, glm::vec4 c2, glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot)
+	hittable(glm::vec4 c1, glm::vec4 c2, glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot, bool hasTexture = false)
 	: centerStart(c1), centerEnd(c2), color(color), radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt),
-	object_type(ot)
+	object_type(ot), hasTexture(hasTexture)
 	{
 		glm::vec3 rvec3 = glm::vec3(radius);
 		glm::vec3 t0vec = glm::vec3(centerStart);
@@ -124,15 +124,16 @@ struct alignas(16) hittable
 	AABB 		bbox;
 	glm::vec4 	p[3];
 	glm::vec4 	normal[3];	
-	glm::vec4 	centerStart = glm::vec4(0.f);
-	glm::vec4 	centerEnd = glm::vec4(0.f);
-	glm::vec4 	color = glm::vec4(0.f);	
-	double    	radius = 1.;
-	double    	fuzz = 0.;
-	double    	refraction_index = 0.;
-	int 		mat_type  = 0;
-	int 		object_type = 0;
-	int 		left_index  = 0;
-	int 		right_index = 0;
-	bool 		hasNormals = false;
+	glm::vec4 	centerStart 		= glm::vec4(0.f);
+	glm::vec4 	centerEnd 		= glm::vec4(0.f);
+	glm::vec4 	color 			= glm::vec4(0.f);	
+	double    	radius 			= 1.;
+	double    	fuzz 			= 0.;
+	double    	refraction_index 	= 0.;
+	int 		mat_type  		= 0;
+	int 		object_type 		= 0;
+	int 		left_index  		= 0;
+	int 		right_index 		= 0;
+	uint 		hasNormals 		= false;
+	uint 		hasTexture 		= false;
 };
