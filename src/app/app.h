@@ -19,7 +19,7 @@ class App : public IVulkanApp
 	~App(){};
 
 	constexpr static int frames 		= 2;
-	constexpr static int SAMPLE_COUNT 	= 100;
+	constexpr static int SAMPLE_COUNT 	= 10;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
@@ -46,9 +46,10 @@ class App : public IVulkanApp
 		EARTH,
 		PERLIN_NOISE,
 		QUADS,
+		EMISSION,
 	};
 
-	Scene scene{QUADS};
+	Scene scene{EMISSION};
 
 	VkSampler      sampler;
 
@@ -222,19 +223,6 @@ class App : public IVulkanApp
 	{
 		hittables.clear();
 
-		int sphere_index = 0;
-		std::random_device dev;
-		std::mt19937 rng(dev());
-		std::uniform_real_distribution<> random_double(-1., 1.);
-		std::uniform_real_distribution<> random_double2(0., .5);
-		std::uniform_real_distribution<> random_color(0.f, 1.f);
-		std::uniform_real_distribution<> random_color2(.5f, 1.f);
-
-//		glm::mat4 model = glm::mat4(1.);
-		glm::mat4 view = camera.getViewMatrix();
-		glm::mat4 proj = glm::perspective(glm::radians(90.f), float(800./600.), 0.1f, FAR_PLANE);
-		proj[1][1] *= 1.;
-
 		hittables.emplace_back(new hittable(glm::vec4(0.f, -1000.f, 0.f, 1.f), glm::vec4(.5f, 0.5f, 0.5f, 1.f), 1000., 0, 0, 0, SPHERE, true));
 		hittables.emplace_back(new hittable(glm::vec4(0.f, 2.f, 0.f, 1.f), glm::vec4(0.7f, 0.6f, 0.5f, 1.f), 2., 0, 0, 0, SPHERE, true));
 	};
@@ -309,6 +297,12 @@ class App : public IVulkanApp
 		hittables.emplace_back(new hittable(glm::vec4(-2, -3, 5, 1.f), glm::vec4(4, 0, 0, 1.f), glm::vec4(0, 0, -4, 1.f), glm::vec4(.2, 0.8, 0.8, 1.), 0, 0, 0, QUAD, 0));
 	};
 
+	void updateEmissionScene()
+	{
+		hittables.emplace_back(new hittable(glm::vec4(3, 0, 0, 1.f), glm::vec4(0, 0, -2, 1.f), glm::vec4(0, 2, 0, 1.f), glm::vec4(1., 0.2, 0.2, 1.), 0, 0, EMISSION_LIGHT, QUAD, 0));
+
+//		hittables.emplace_back(new hittable(glm::vec4(3, 1, -2, 1.f), glm::vec4(2, 0, 0, 1.f), glm::vec4(0, 2, 0, 1.f), glm::vec4(1., 0., 0., 1.), 0, 0, EMISSION_LIGHT, QUAD, 1));
+	};
 
 	void loadHittables()
 	{
@@ -333,6 +327,10 @@ class App : public IVulkanApp
 				break;
 			case QUADS:
 				updateQuadPositions();
+				break;
+			case EMISSION:
+				updateSpherePerlinNoise();
+				updateEmissionScene();
 				break;
 		};
 

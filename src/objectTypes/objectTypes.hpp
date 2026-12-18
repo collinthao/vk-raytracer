@@ -9,3 +9,4 @@
 #define LAMBERTIAN 	0	
 #define METAL 		1	
 #define GLASS 		2	
+#define EMISSION_LIGHT 	3	

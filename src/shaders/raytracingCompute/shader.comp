@@ -151,12 +151,14 @@ uint gState = 78213298;
 
 // CAMERA ///////////////////////////////////////
 
-float   vfov 			= 80.;
+float   vfov 			= 20.;
 //vec3	lookfrom		= vec3(13,2,3);
 //vec3	lookfrom		= vec3(0, 0, 12);
 //vec3	lookfrom		= vec3(0, 0, 10);
-vec3	lookfrom		= vec3(0, 0, 7);
+//vec3	lookfrom		= vec3(0, 0, 7);
+vec3	lookfrom		= vec3(26, 3, 6);
 //vec3	lookat 			= vec3(0, 0, -1);
+//vec3	lookat 			= vec3(0, 0, 0);
 vec3	lookat 			= vec3(0, 0, 0);
 vec3 	vup			= vec3(0., 1., 0.);
 
@@ -200,6 +202,10 @@ vec3 defocus_disk_u 		= u * float(defocus_radius);
 vec3 defocus_disk_v 		= v * float(defocus_radius);
 
 // SCREEN END ////////////////////////////////
+
+// BACKGROUND COLOR ///////////////////////////
+	
+vec3 background = vec3(0.);
 
 // GENERATE NOISE /////////////////////////////
 
@@ -267,7 +273,10 @@ vec3 ray_color(Ray r);
 bool scatter_lambertian(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
 bool scatter_metal(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
 bool scatter_dielectric(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
+bool scatter_diffuse_light(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
 bool scatter(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered);
+
+vec3 light_emitted(in HitRecord rec);
 
 // PERLIN /////////////////////
 void generatePerlinNoise();
@@ -343,6 +352,8 @@ bool scatter(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray
 		case 2:
 			scatter_dielectric(r, rec, attenuation, scattered);
 			break;
+		default:
+			return false;
 	}
 		
 	return true;
@@ -858,6 +869,7 @@ vec3 ray_color(Ray r)
 	Ray scattered;
 	vec3 material;
 	HitRecord rec;
+	vec3 color_from_emission;
 
 	for (int i = 0; i < MAX_DEPTH; i++)
 	{
@@ -867,12 +879,18 @@ vec3 ray_color(Ray r)
 
 		hit_bvh(r, rec, Interval(0.001, INFINITY));
 	
+		color_from_emission = light_emitted(rec);
+
 		if (rec.t < 1e30f)
 		{
 			if(scatter(r, rec, material, scattered))
 			{
 				attenuation *= material;
 				continue;
+			}
+			else
+			{
+				return color_from_emission;
 			};
 		
 			return vec3(0.);
@@ -880,11 +898,12 @@ vec3 ray_color(Ray r)
 
 		vec3 unit_direction = normalize(r.direction);
 		float a = 0.5*(unit_direction.y + 1.);
-		attenuation *= (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+		//attenuation *= (1.0 - a) * vec3(1.) + a*vec3(.5, 0.7, 1.);
+		attenuation *= background;
 		break;
 	};
 	
-	return attenuation;
+	return attenuation + color_from_emission;
 }
 
 
@@ -1086,4 +1105,14 @@ void get_sphere_uv(in vec3 p, inout HitRecord rec)
 	rec.v = theta/PI;
 }
 
+vec3 light_emitted(in HitRecord rec)
+{
+	if (rec.mat.type != 3) return vec3(0.);
+	
+	return rec.mat.color;
+}
 
+bool scatter_diffuse_light(inout Ray r, inout HitRecord rec, inout vec3 attenuation, inout Ray scattered)
+{
+	return false;	
+}
