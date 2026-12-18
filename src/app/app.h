@@ -19,7 +19,7 @@ class App : public IVulkanApp
 	~App(){};
 
 	constexpr static int frames 		= 2;
-	constexpr static int SAMPLE_COUNT 	= 10;
+	constexpr static int SAMPLE_COUNT 	= 100;
 	uint32_t	 storageBufferSize;
 	uint32_t 	 imageIndex 		= 0;
 	bool 		 loaded 		= false;
@@ -45,9 +45,10 @@ class App : public IVulkanApp
 		TEXTURE_MAP,
 		EARTH,
 		PERLIN_NOISE,
+		QUADS,
 	};
 
-	Scene scene{PERLIN_NOISE};
+	Scene scene{QUADS};
 
 	VkSampler      sampler;
 
@@ -297,6 +298,18 @@ class App : public IVulkanApp
 
 	};
 
+	void updateQuadPositions()
+	{
+		hittables.clear();
+
+		hittables.emplace_back(new hittable(glm::vec4(-3, -2, 5, 1.f), glm::vec4(0, 0, -4, 1.f), glm::vec4(0, 4, 0, 1.f), glm::vec4(1., 0.2, 0.2, 1.), 0, 0, 0, QUAD, 0));
+		hittables.emplace_back(new hittable(glm::vec4(-2, -2, 0, 1.f), glm::vec4(4, 0, 0, 1.f), glm::vec4(0, 4, 0, 1.f), glm::vec4(.2, 1.0, 0.2, 1.), 0, 0, 0, QUAD, 0));
+		hittables.emplace_back(new hittable(glm::vec4(3, -2, 1, 1.f), glm::vec4(0, 0, 4, 1.f), glm::vec4(0, 4, 0, 1.f), glm::vec4(0.2, 0.2, 1.0, 1.), 0, 0, 0, QUAD, 0));
+		hittables.emplace_back(new hittable(glm::vec4(-2, 3, 1, 1.f), glm::vec4(4, 0, 0, 1.f), glm::vec4(0, 0, 4, 1.f), glm::vec4(1., 0.5, 0., 1.), 0, 0, 0, QUAD, 0));
+		hittables.emplace_back(new hittable(glm::vec4(-2, -3, 5, 1.f), glm::vec4(4, 0, 0, 1.f), glm::vec4(0, 0, -4, 1.f), glm::vec4(.2, 0.8, 0.8, 1.), 0, 0, 0, QUAD, 0));
+	};
+
+
 	void loadHittables()
 	{
 		
@@ -318,7 +331,9 @@ class App : public IVulkanApp
 			case PERLIN_NOISE:
 				updateSpherePerlinNoise();
 				break;
-
+			case QUADS:
+				updateQuadPositions();
+				break;
 		};
 
 		bvh_node node(hittables);

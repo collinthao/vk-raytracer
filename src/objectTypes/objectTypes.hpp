@@ -4,6 +4,7 @@
 #define SPHERE 		1
 #define TRIANGLE 	2 
 #define CUBE 		3 
+#define QUAD 		4 
 
 #define LAMBERTIAN 	0	
 #define METAL 		1	

@@ -1,9 +1,10 @@
 #version 450 core 
 
 #define INFINITY 1.0/0.
-#define MAX_DEPTH 10
+#define MAX_DEPTH 50
 #define PI 3.14592653
 #define POINT_COUNT 256
+#define QUAD 4
 
 struct Interval
 {
@@ -68,6 +69,10 @@ struct Hittable
 	AABB bbox;
 	vec4 p[3];
 	vec4 normal[3];
+	vec4 	q;
+	vec4 	u;
+	vec4 	v;
+	vec4 	w;
 //	vec4 bounds[2];
 	vec4 centerStart;
 	vec4 centerEnd;
@@ -75,6 +80,7 @@ struct Hittable
 	double radius;
 	double fuzz;
 	double refraction_index;
+	double d;
 	int mat_type;
 	int object_type;
 	int left_index;
@@ -145,10 +151,11 @@ uint gState = 78213298;
 
 // CAMERA ///////////////////////////////////////
 
-float   vfov 			= 20.;
-vec3	lookfrom		= vec3(13,2,3);
+float   vfov 			= 80.;
+//vec3	lookfrom		= vec3(13,2,3);
 //vec3	lookfrom		= vec3(0, 0, 12);
 //vec3	lookfrom		= vec3(0, 0, 10);
+vec3	lookfrom		= vec3(0, 0, 7);
 //vec3	lookat 			= vec3(0, 0, -1);
 vec3	lookat 			= vec3(0, 0, 0);
 vec3 	vup			= vec3(0., 1., 0.);
@@ -234,6 +241,7 @@ double 	reflectance(double cosine, double ri);
 
 // INTERVAL ////////////////
 
+bool 	 is_interior(double a, double b, inout HitRecord rec);
 bool 	 interval_surrounds(double x, Interval i);
 bool 	 interval_contains(double x, Interval i);
 double 	 interval_size(Interval i);
@@ -243,6 +251,7 @@ Interval axis_interval(AABB aabb, int n);
 // PRIMITIVE ////////////////
 
 bool hit_sphere(Hittable sphere, inout Ray r, inout HitRecord record, Interval ray_t);
+bool hit_quad(Hittable quad, inout Ray r, inout HitRecord record, Interval ray_t);
 bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t);
 double hit_aabb(AABB aabb, inout Ray r, inout HitRecord record, Interval ray_t);
 void hit_bvh(inout Ray r, inout HitRecord record, Interval ray_t);
@@ -454,6 +463,17 @@ double random_double(double min, double max, vec2 s)
 
 // INTERVAL /////////////////////////
 
+bool is_interior(double a, double b, inout HitRecord rec)
+{
+	Interval unit_interval = Interval(0,1);
+	
+	if (!interval_contains(a, unit_interval) || !interval_contains(b, unit_interval)) return false;
+	
+	rec.u = a;
+	rec.v = b;
+	return true;
+}
+
 Interval expand(Interval i, double delta)
 {
 	double padding = delta/2;
@@ -508,6 +528,15 @@ bool hit(Hittable node, inout Ray r, inout HitRecord rec, Interval ray_t)
 				rec = temp_rec;
 			};
 			break;
+		case QUAD:
+			if (hit_quad(node, r, temp_rec, Interval(ray_t.min, rec.t)))
+			{
+				hit_anything = true;
+				closest_so_far = temp_rec.t;
+				rec = temp_rec;
+			};
+			break;
+
 	};
 	return hit_anything;
 }
@@ -734,6 +763,39 @@ bool hit_cube(Cube cube, Ray r, inout HitRecord record, Interval ray_t)
 
 	set_face_normal(r, record, outward_normal);
 
+	return true;
+}
+
+bool hit_quad(Hittable quad, inout Ray r, inout HitRecord record, Interval ray_t)
+{
+	float denom = dot(quad.normal[0].xyz, r.direction);	
+
+	if (abs(denom) < 1e-8)
+	{
+		return false;
+	};
+	
+	double t = (quad.d - dot(quad.normal[0].xyz, r.origin))/denom;
+	if (!interval_contains(t, ray_t))
+	{
+		return false;
+	};
+	
+	vec3 intersection = at(r, t);
+	vec3 planar_hitpt_vector = intersection - quad.q.xyz;
+	float alpha = dot(quad.w.xyz, cross(planar_hitpt_vector, quad.v.xyz));
+	float beta  = dot(quad.w.xyz, cross(quad.u.xyz, planar_hitpt_vector));
+
+	if (!is_interior(alpha, beta, record))
+	{
+		return false;
+	};
+
+	record.t = t;
+	record.p = intersection;
+	record.mat = Material(quad.color.rgb, quad.fuzz, quad.refraction_index, quad.mat_type, quad.hasTexture);
+	set_face_normal(r, record, quad.normal[0].xyz);
+	
 	return true;
 }
 

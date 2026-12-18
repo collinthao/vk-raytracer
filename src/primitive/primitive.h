@@ -37,6 +37,24 @@ struct alignas(16) hittable
 {
 	hittable() = default;	
 
+	// QUAD CONSTRUCTOR
+	hittable(const glm::vec4& q, const glm::vec4& u, const glm::vec4& v, const glm::vec4& color, double fuzz, double ri, double mt, double ot, bool hasTexture = false)
+	: q(q), u(u), v(v), color(color),
+	radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt), object_type(ot), hasTexture(hasTexture) 
+	{
+		auto n = glm::cross(glm::vec3(u), glm::vec3(v));
+		
+		normal[0] = glm::vec4(glm::normalize(n), 1.);		
+
+		d = glm::dot(normal[0], q);		
+
+		w = glm::vec4(n/glm::dot(n,n), 1.);
+
+		auto bbox_diagonal1 = AABB(q, q+u+v);
+		auto bbox_diagonal2 = AABB(q + u, q+v);
+		bbox = AABB(bbox_diagonal1, bbox_diagonal2);
+	};
+
 	hittable(glm::vec4 c, glm::vec4 color, double radius, double fuzz, double ri, double mt, double ot, bool hasTexture = false)
 	: bbox(c - glm::vec4(glm::vec3(radius), 0.), c + glm::vec4(glm::vec3(radius), 0.)), centerStart(c), centerEnd(c), color(color),
 	radius(radius), fuzz(fuzz), refraction_index(ri), mat_type(mt), object_type(ot), hasTexture(hasTexture) 
@@ -124,12 +142,17 @@ struct alignas(16) hittable
 	AABB 		bbox;
 	glm::vec4 	p[3];
 	glm::vec4 	normal[3];	
+	glm::vec4 	q 			= glm::vec4(0.f);
+	glm::vec4 	u 			= glm::vec4(0.f);
+	glm::vec4 	v 			= glm::vec4(0.f);
+	glm::vec4 	w 			= glm::vec4(0.f);
 	glm::vec4 	centerStart 		= glm::vec4(0.f);
 	glm::vec4 	centerEnd 		= glm::vec4(0.f);
 	glm::vec4 	color 			= glm::vec4(0.f);	
 	double    	radius 			= 1.;
 	double    	fuzz 			= 0.;
 	double    	refraction_index 	= 0.;
+	double    	d			= 0.;
 	int 		mat_type  		= 0;
 	int 		object_type 		= 0;
 	int 		left_index  		= 0;
